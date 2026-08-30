@@ -489,9 +489,9 @@ def test_chromium_epoch_is_1601():
 
 
 def test_chromium_converts_microseconds():
-    # 13350000000000 us after 1601-01-01.
-    result = chromium_to_datetime(13_350_000_000_000)
-    assert result == datetime(2024, 2, 15, 5, 20, tzinfo=timezone.utc)
+    # 13,350,000,000,000,000 us after 1601-01-01 (verified by hand).
+    result = chromium_to_datetime(13_350_000_000_000_000)
+    assert result == datetime(2024, 1, 17, 21, 20, tzinfo=timezone.utc)
 
 
 def test_firefox_epoch_is_unix():
@@ -509,7 +509,7 @@ def test_safari_epoch_is_2001():
 
 def test_safari_converts_seconds():
     result = safari_to_datetime(700_000_000)
-    assert result == datetime(2023, 3, 8, 5, 33, 20, tzinfo=timezone.utc)
+    assert result == datetime(2023, 3, 8, 20, 26, 40, tzinfo=timezone.utc)
 
 
 def test_all_conversions_are_timezone_aware():
@@ -945,7 +945,7 @@ from tests.fixtures.synthetic_db import make_chromium_db, make_firefox_db, make_
 
 def test_chromium_db_has_urls_and_visits(tmp_path):
     path = make_chromium_db(
-        tmp_path / "History", [("https://example.com/a", "A", [13_350_000_000_000])]
+        tmp_path / "History", [("https://example.com/a", "A", [13_350_000_000_000_000])]
     )
     with sqlite3.connect(path) as conn:
         assert conn.execute("SELECT COUNT(*) FROM urls").fetchone()[0] == 1
@@ -1256,7 +1256,7 @@ from tests.fixtures.synthetic_db import make_chromium_db
 def test_one_visit_per_row(tmp_path):
     path = make_chromium_db(
         tmp_path / "History",
-        [("https://example.com/a", "A", [13_350_000_000_000, 13_350_000_600_000])],
+        [("https://example.com/a", "A", [13_350_000_000_000_000, 13_350_000_600_000_000])],
     )
     visits = read_chromium_history(path, browser="chrome")
     assert len(visits) == 2
@@ -1265,15 +1265,15 @@ def test_one_visit_per_row(tmp_path):
 
 def test_timestamps_are_converted(tmp_path):
     path = make_chromium_db(
-        tmp_path / "History", [("https://example.com/a", "A", [13_350_000_000_000])]
+        tmp_path / "History", [("https://example.com/a", "A", [13_350_000_000_000_000])]
     )
     visits = read_chromium_history(path, browser="chrome")
-    assert visits[0].visited_at == datetime(2024, 2, 15, 5, 20, tzinfo=timezone.utc)
+    assert visits[0].visited_at == datetime(2024, 1, 17, 21, 20, tzinfo=timezone.utc)
 
 
 def test_browser_label_is_recorded(tmp_path):
     path = make_chromium_db(
-        tmp_path / "History", [("https://example.com/a", "A", [13_350_000_000_000])]
+        tmp_path / "History", [("https://example.com/a", "A", [13_350_000_000_000_000])]
     )
     assert read_chromium_history(path, browser="brave")[0].browser == "brave"
 
@@ -1281,7 +1281,7 @@ def test_browser_label_is_recorded(tmp_path):
 def test_visits_are_sorted(tmp_path):
     path = make_chromium_db(
         tmp_path / "History",
-        [("https://example.com/a", "A", [13_350_000_600_000, 13_350_000_000_000])],
+        [("https://example.com/a", "A", [13_350_000_600_000_000, 13_350_000_000_000_000])],
     )
     visits = read_chromium_history(path, browser="chrome")
     assert visits[0].visited_at < visits[1].visited_at
@@ -1290,7 +1290,7 @@ def test_visits_are_sorted(tmp_path):
 def test_empty_urls_are_skipped(tmp_path):
     path = make_chromium_db(
         tmp_path / "History",
-        [("", "blank", [13_350_000_000_000]), ("https://example.org/b", "B", [13_350_000_000_000])],
+        [("", "blank", [13_350_000_000_000_000]), ("https://example.org/b", "B", [13_350_000_000_000_000])],
     )
     visits = read_chromium_history(path, browser="chrome")
     assert [v.url for v in visits] == ["https://example.org/b"]
@@ -1446,7 +1446,7 @@ def test_timestamps_are_converted(tmp_path):
         tmp_path / "History.db", [("https://test.invalid/c", "C", [700_000_000.0])]
     )
     visits = read_safari_history(path)
-    assert visits[0].visited_at == datetime(2023, 3, 8, 5, 33, 20, tzinfo=timezone.utc)
+    assert visits[0].visited_at == datetime(2023, 3, 8, 20, 26, 40, tzinfo=timezone.utc)
 
 
 def test_title_comes_from_the_visit_row(tmp_path):
@@ -2140,8 +2140,8 @@ def fake_home_with_chrome(tmp_path):
     make_chromium_db(
         db,
         [
-            ("https://example.com/a", "A", [13_350_000_000_000, 13_350_000_600_000]),
-            ("https://example.org/b", "B", [13_350_000_300_000]),
+            ("https://example.com/a", "A", [13_350_000_000_000_000, 13_350_000_600_000_000]),
+            ("https://example.org/b", "B", [13_350_000_300_000_000]),
         ],
     )
     return home
