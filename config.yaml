@@ -1,0 +1,14 @@
+# All knobs for the pipeline. Never put secrets here — API keys come from the
+# environment (ANTHROPIC_API_KEY, TOGETHER_API_KEY).
+
+extract:
+  # Visits separated by more than this gap start a new session.
+  session_gap_minutes: 30
+  # Cap on a single visit's estimated dwell time.
+  max_dwell_seconds: 1800
+  # Dwell assumed for the last visit in a session (nothing follows it).
+  default_dwell_seconds: 60
+  # "auto" detects every installed browser. Or list them explicitly:
+  # [chrome, arc, brave, edge, firefox, safari]
+  browsers: [auto]
+  output_path: data/history.jsonl
