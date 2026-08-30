@@ -29,7 +29,20 @@ expected to be in the low tens of dollars.
 ## Quick start
 
     uv sync
+
+Stage 1 — read your local browser history into `data/history.jsonl`:
+
     uv run personalised-agents extract
+
+It prints a per-browser summary (URLs, visits, date range) so you can see what
+you are working with. Useful flags:
+
+    --browser chrome        # limit to one browser; repeatable
+    --takeout PATH          # merge a Google Takeout BrowserHistory.json
+    --output PATH           # override config.yaml's output path
+
+Chrome keeps roughly 90 days of history locally. For more depth, export your
+history from Google Takeout and pass it with `--takeout`.
 
 ## License
 

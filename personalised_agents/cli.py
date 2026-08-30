@@ -6,6 +6,7 @@ import argparse
 import sys
 
 from personalised_agents import __version__
+from personalised_agents.extract import cli as extract_cli
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -14,7 +15,8 @@ def build_parser() -> argparse.ArgumentParser:
         description="Turn your browsing history into a personalized model.",
     )
     parser.add_argument("--version", action="version", version=__version__)
-    parser.add_subparsers(dest="command", metavar="COMMAND")
+    subparsers = parser.add_subparsers(dest="command", metavar="COMMAND")
+    extract_cli.add_parser(subparsers)
     return parser
 
 
@@ -24,4 +26,4 @@ def main(argv: list[str] | None = None) -> int:
     if args.command is None:
         parser.print_usage(file=sys.stderr)
         return 2
-    raise AssertionError(f"unhandled command: {args.command}")
+    return args.func(args)
