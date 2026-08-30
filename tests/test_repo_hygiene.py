@@ -1,0 +1,24 @@
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+def test_gitignore_covers_personal_data():
+    patterns = {
+        line.strip()
+        for line in (REPO / ".gitignore").read_text().splitlines()
+        if line.strip() and not line.startswith("#")
+    }
+    for required in ("data/", "*.jsonl", "*.db", "*History*"):
+        assert required in patterns, f"missing .gitignore rule: {required}"
+
+
+def test_license_is_mit():
+    assert "MIT License" in (REPO / "LICENSE").read_text()
+
+
+def test_readme_documents_what_leaves_the_machine():
+    readme = (REPO / "README.md").read_text().lower()
+    assert "what leaves your machine" in readme
+    assert "anthropic" in readme
+    assert "together" in readme

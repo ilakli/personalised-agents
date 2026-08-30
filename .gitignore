@@ -1,0 +1,11 @@
+# Personal data never enters the repo.
+data/
+*.jsonl
+*.db
+*.sqlite
+*.sqlite3
+*History*
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
