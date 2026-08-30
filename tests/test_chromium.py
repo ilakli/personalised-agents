@@ -50,3 +50,13 @@ def test_empty_urls_are_skipped(tmp_path):
 def test_empty_database_returns_empty_list(tmp_path):
     path = make_chromium_db(tmp_path / "History", [])
     assert read_chromium_history(path, browser="chrome") == []
+
+
+def test_zero_visit_time_is_excluded(tmp_path):
+    path = make_chromium_db(
+        tmp_path / "History",
+        [("https://example.com/a", "A", [0, 13_350_000_000_000_000])],
+    )
+    visits = read_chromium_history(path, browser="chrome")
+    assert len(visits) == 1
+    assert visits[0].visited_at == datetime(2024, 1, 17, 21, 20, tzinfo=timezone.utc)

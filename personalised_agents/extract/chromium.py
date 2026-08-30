@@ -13,6 +13,7 @@ QUERY = """
 SELECT urls.url, urls.title, visits.visit_time
 FROM visits
 JOIN urls ON urls.id = visits.url
+WHERE visits.visit_time > 0
 """
 
 

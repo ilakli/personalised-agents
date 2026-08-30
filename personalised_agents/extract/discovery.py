@@ -39,6 +39,7 @@ class BrowserProfile:
     browser: str
     family: str
     path: Path
+    profile: str = "Default"
 
 
 def candidate_paths(home: Path, platform: str) -> list[BrowserProfile]:
@@ -56,27 +57,37 @@ def candidate_paths(home: Path, platform: str) -> list[BrowserProfile]:
             matches.extend((home / base).glob(pattern))
         if matches:
             candidates.extend(
-                BrowserProfile(browser, "chromium", match)
+                BrowserProfile(browser, "chromium", match, profile=match.parent.name)
                 for match in sorted(matches)
             )
         else:
             # Keep a placeholder so callers can enumerate supported browsers
             # even when no profile directory exists yet.
-            candidates.append(BrowserProfile(browser, "chromium", home / relative))
+            candidates.append(
+                BrowserProfile(
+                    browser,
+                    "chromium",
+                    home / relative,
+                    profile=relative_path.parent.name,
+                )
+            )
 
     glob = FIREFOX_GLOBS.get(platform)
     if glob:
         matches = sorted(home.glob(glob))
         if matches:
             candidates.extend(
-                BrowserProfile("firefox", "firefox", match) for match in matches
+                BrowserProfile("firefox", "firefox", match, profile=match.parent.name)
+                for match in matches
             )
         else:
             # Keep a placeholder so callers can enumerate supported browsers
             # even when no profile directory exists yet.
             parent = glob.replace("*/places.sqlite", "")
             candidates.append(
-                BrowserProfile("firefox", "firefox", home / parent / "places.sqlite")
+                BrowserProfile(
+                    "firefox", "firefox", home / parent / "places.sqlite"
+                )
             )
 
     if platform == "darwin":
