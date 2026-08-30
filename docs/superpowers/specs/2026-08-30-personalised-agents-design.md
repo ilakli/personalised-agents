@@ -37,8 +37,9 @@ pipeline on their own history. No personal data ever lives in the repo.
 
 ## Architecture
 
-Five standalone stages, each a Python CLI, communicating only through file
-artifacts so any stage can be inspected and re-run independently:
+Standalone stages, each launched from a Python CLI, communicating only
+through file artifacts so any stage can be inspected and re-run independently
+(curate serves a local web app; everything else is headless):
 
 ```
 extract → enrich → synthesize → export → train → evaluate
