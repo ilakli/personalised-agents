@@ -40,3 +40,25 @@ def test_explicit_selection_filters_candidates(tmp_path):
 
 def test_nothing_installed_returns_empty_list(tmp_path):
     assert discover_browsers(tmp_path, "darwin") == []
+
+
+def test_chromium_extra_profiles_are_discovered(tmp_path):
+    base = tmp_path / "Library/Application Support/Google/Chrome"
+    for profile in ("Default", "Profile 1", "Profile 2"):
+        db = base / profile / "History"
+        db.parent.mkdir(parents=True, exist_ok=True)
+        db.write_bytes(b"")
+    found = discover_browsers(tmp_path, "darwin")
+    chrome = [p for p in found if p.browser == "chrome"]
+    assert len(chrome) == 3
+    assert all(p.family == "chromium" for p in chrome)
+
+
+def test_guest_and_system_profiles_are_not_discovered(tmp_path):
+    base = tmp_path / "Library/Application Support/Google/Chrome"
+    for profile in ("Default", "Guest Profile", "System Profile"):
+        db = base / profile / "History"
+        db.parent.mkdir(parents=True, exist_ok=True)
+        db.write_bytes(b"")
+    found = discover_browsers(tmp_path, "darwin")
+    assert len([p for p in found if p.browser == "chrome"]) == 1

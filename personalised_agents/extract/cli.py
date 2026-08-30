@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import sqlite3
 import sys
 from pathlib import Path
 from typing import Sequence
@@ -43,14 +44,39 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
 
 def collect_visits(
     profiles: Sequence[BrowserProfile], takeout_path: str | None
-) -> list[Visit]:
+) -> tuple[list[Visit], bool]:
+    """Read every profile, skipping ones that can't be read.
+
+    Returns the collected visits and whether at least one profile was read
+    successfully (independent of whether it contained any visits), so the
+    caller can tell "profiles existed but every one failed" apart from a
+    clean run over empty-but-valid databases.
+    """
     visits: list[Visit] = []
+    any_profile_succeeded = False
     for profile in profiles:
         reader = READERS[profile.family]
-        visits.extend(reader(profile.path, profile.browser))
+        try:
+            visits.extend(reader(profile.path, profile.browser))
+        except PermissionError:
+            print(
+                f"warning: permission denied reading {profile.path}; skipped. "
+                "On macOS, grant your terminal Full Disk Access "
+                "(System Settings → Privacy & Security → Full Disk Access).",
+                file=sys.stderr,
+            )
+            continue
+        except (sqlite3.OperationalError, sqlite3.DatabaseError) as exc:
+            print(
+                f"warning: database at {profile.path} could not be read "
+                f"({exc}) and was skipped.",
+                file=sys.stderr,
+            )
+            continue
+        any_profile_succeeded = True
     if takeout_path:
         visits.extend(read_takeout_history(takeout_path))
-    return visits
+    return visits, any_profile_succeeded
 
 
 def run(args: argparse.Namespace) -> int:
@@ -66,7 +92,13 @@ def run(args: argparse.Namespace) -> int:
         )
         return 1
 
-    visits = collect_visits(profiles, args.takeout)
+    visits, any_profile_succeeded = collect_visits(profiles, args.takeout)
+    if profiles and not any_profile_succeeded and not args.takeout:
+        # Every discovered profile failed to read (permission errors,
+        # corrupt databases, ...) and there's no takeout to fall back on:
+        # nothing was extracted. The per-profile warnings above explain why.
+        return 1
+
     records = aggregate(visits, config.extract)
     output = Path(args.output or config.extract.output_path)
     count = write_jsonl(records, output)

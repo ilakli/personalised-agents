@@ -46,7 +46,23 @@ def candidate_paths(home: Path, platform: str) -> list[BrowserProfile]:
     candidates: list[BrowserProfile] = []
 
     for browser, relative in CHROMIUM_RELATIVE_PATHS.get(platform, {}).items():
-        candidates.append(BrowserProfile(browser, "chromium", home / relative))
+        # Chromium browsers keep one History database per profile, named
+        # "Default" and "Profile 1", "Profile 2", etc. Glob for both, but
+        # not sibling dirs like "Guest Profile" or "System Profile".
+        relative_path = Path(relative)
+        base = relative_path.parent.parent
+        matches: list[Path] = []
+        for pattern in ("Default/History", "Profile */History"):
+            matches.extend((home / base).glob(pattern))
+        if matches:
+            candidates.extend(
+                BrowserProfile(browser, "chromium", match)
+                for match in sorted(matches)
+            )
+        else:
+            # Keep a placeholder so callers can enumerate supported browsers
+            # even when no profile directory exists yet.
+            candidates.append(BrowserProfile(browser, "chromium", home / relative))
 
     glob = FIREFOX_GLOBS.get(platform)
     if glob:

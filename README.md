@@ -44,6 +44,11 @@ you are working with. Useful flags:
 Chrome keeps roughly 90 days of history locally. For more depth, export your
 history from Google Takeout and pass it with `--takeout`.
 
+Multiple Chrome/Brave/Edge/Arc profiles (`Profile 1`, `Profile 2`, ...) are
+picked up automatically alongside `Default`. On macOS, if you see permission
+warnings, grant your terminal Full Disk Access (System Settings → Privacy &
+Security → Full Disk Access).
+
 ## License
 
 MIT
