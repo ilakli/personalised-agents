@@ -77,4 +77,85 @@ describe("useReview", () => {
     await waitFor(() => expect(posted.length).toBe(1));
     expect(result.current.pending).toBe(0);
   });
+
+  test("bulkVerdict keeps the cursor pointed at the current item when later items are removed", async () => {
+    const QUEUE3 = {
+      items: [
+        { item_id: "a".repeat(64), domain: "a.example.com", visit_count: 1, url_count: 1 },
+        { item_id: "b".repeat(64), domain: "b.example.com", visit_count: 1, url_count: 1 },
+        { item_id: "c".repeat(64), domain: "c.example.com", visit_count: 1, url_count: 1 },
+      ],
+      decided: 0,
+      total: 3,
+    };
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes("/api/queue/")) {
+        return new Response(JSON.stringify(QUEUE3), { status: 200 });
+      }
+      if (String(url).includes("/api/decisions")) {
+        posted.push(JSON.parse(String(init!.body)));
+        return new Response(JSON.stringify({ appended: 1 }), { status: 200 });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    }));
+    const { result } = renderHook(() => useReview("domains"));
+    await waitFor(() => expect(result.current.items.length).toBe(3));
+    act(() => result.current.skip()); // skip A: position -> 1, current is B
+    expect(result.current.current?.item_id).toBe("b".repeat(64));
+    act(() => result.current.bulkVerdict(["c".repeat(64)], "veto"));
+    expect(result.current.current?.item_id).toBe("b".repeat(64));
+  });
+
+  test("bulkVerdict decrements the cursor when items before it are removed", async () => {
+    const QUEUE3 = {
+      items: [
+        { item_id: "a".repeat(64), domain: "a.example.com", visit_count: 1, url_count: 1 },
+        { item_id: "b".repeat(64), domain: "b.example.com", visit_count: 1, url_count: 1 },
+        { item_id: "c".repeat(64), domain: "c.example.com", visit_count: 1, url_count: 1 },
+      ],
+      decided: 0,
+      total: 3,
+    };
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes("/api/queue/")) {
+        return new Response(JSON.stringify(QUEUE3), { status: 200 });
+      }
+      if (String(url).includes("/api/decisions")) {
+        posted.push(JSON.parse(String(init!.body)));
+        return new Response(JSON.stringify({ appended: 1 }), { status: 200 });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    }));
+    const { result } = renderHook(() => useReview("domains"));
+    await waitFor(() => expect(result.current.items.length).toBe(3));
+    act(() => result.current.skip()); // position -> 1 (current B)
+    act(() => result.current.skip()); // position -> 2 (current C)
+    expect(result.current.current?.item_id).toBe("c".repeat(64));
+    act(() => result.current.bulkVerdict(["a".repeat(64)], "veto")); // removes an item before the cursor
+    expect(result.current.position).toBe(1);
+    expect(result.current.current?.item_id).toBe("c".repeat(64));
+  });
+
+  test("calling flush twice in the same tick posts exactly once", async () => {
+    const { result } = renderHook(() => useReview("domains"));
+    await waitFor(() => expect(result.current.items.length).toBe(2));
+    act(() => result.current.verdict("keep"));
+    await act(async () => {
+      await Promise.all([result.current.flush(), result.current.flush()]);
+    });
+    expect(posted.length).toBe(1);
+    expect(result.current.decided).toBe(1);
+  });
+
+  test("record() no-ops once the queue is exhausted", async () => {
+    const { result } = renderHook(() => useReview("domains"));
+    await waitFor(() => expect(result.current.items.length).toBe(2));
+    act(() => result.current.verdict("keep"));
+    act(() => result.current.verdict("keep"));
+    expect(result.current.position).toBe(2);
+    expect(result.current.pending).toBe(2);
+    act(() => result.current.verdict("keep"));
+    expect(result.current.position).toBe(2);
+    expect(result.current.pending).toBe(2);
+  });
 });

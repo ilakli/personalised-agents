@@ -22,28 +22,49 @@ export function useReview(mode: string) {
   const [total, setTotal] = useState(0);
   const [position, setPosition] = useState(0);
   const [pendingList, setPendingList] = useState<Recorded[]>([]);
+  // pendingRef is the single source of truth for the pending buffer: it is
+  // always current, even from inside async callbacks. pendingList mirrors it
+  // for rendering. All writes go through setPending, which keeps the ref,
+  // the state, and the localStorage draft in sync.
+  const pendingRef = useRef<Recorded[]>([]);
   const flushing = useRef(false);
 
-  const flush = useCallback(async () => {
-    if (flushing.current) return;
-    setPendingList((pending) => {
-      if (pending.length === 0) return pending;
-      flushing.current = true;
-      postJson("/api/decisions", { decisions: pending })
-        .then(() => {
-          try {
-            localStorage.removeItem(draftKey(mode));
-          } catch {}
-          setDecided((d) => d + pending.length);
-          setPendingList([]);
-        })
-        .catch(() => {}) // draft survives in localStorage; retried on next flush
-        .finally(() => {
-          flushing.current = false;
-        });
-      return pending;
-    });
-  }, [mode]);
+  const setPending = useCallback(
+    (next: Recorded[]) => {
+      pendingRef.current = next;
+      setPendingList(next);
+      try {
+        if (next.length === 0) localStorage.removeItem(draftKey(mode));
+        else localStorage.setItem(draftKey(mode), JSON.stringify(next));
+      } catch {}
+    },
+    [mode],
+  );
+
+  // Single post-and-clear implementation, shared by the explicit flush()
+  // (posting the live pendingRef buffer) and the mount-time draft restore
+  // (posting a one-off batch read from localStorage). Both respect the same
+  // `flushing` gate, so an overlapping call is a no-op rather than a second
+  // POST.
+  const postBatch = useCallback(async (batch: Recorded[], onSuccess: () => void) => {
+    if (flushing.current || batch.length === 0) return;
+    flushing.current = true;
+    try {
+      await postJson("/api/decisions", { decisions: batch });
+      setDecided((d) => d + batch.length);
+      onSuccess();
+    } catch {
+      // batch survives (in the ref/localStorage draft, or is simply dropped
+      // for the one-off restore case below); retried on the next flush
+    } finally {
+      flushing.current = false;
+    }
+  }, []);
+
+  const flush = useCallback(
+    () => postBatch(pendingRef.current, () => setPending([])),
+    [postBatch, setPending],
+  );
 
   useEffect(() => {
     let stored: Recorded[] = [];
@@ -51,53 +72,44 @@ export function useReview(mode: string) {
       stored = JSON.parse(localStorage.getItem(draftKey(mode)) ?? "[]");
     } catch {}
     if (stored.length) {
-      postJson("/api/decisions", { decisions: stored })
-        .then(() => {
-          try {
-            localStorage.removeItem(draftKey(mode));
-          } catch {}
-        })
-        .catch(() => {});
+      postBatch(stored, () => {
+        try {
+          localStorage.removeItem(draftKey(mode));
+        } catch {}
+      });
     }
-    getJson(`/api/queue/${mode}`).then((queue) => {
-      setItems(queue.items);
-      setDecided(queue.decided);
-      setTotal(queue.total);
-      setPosition(0);
-    });
-  }, [mode]);
+    getJson(`/api/queue/${mode}`)
+      .then((queue) => {
+        setItems(queue.items);
+        setDecided(queue.decided);
+        setTotal(queue.total);
+        setPosition(0);
+      })
+      .catch((err) => {
+        console.error(`useReview: failed to load queue for mode "${mode}"`, err);
+      });
+  }, [mode, postBatch]);
 
   const record = useCallback(
     (verdict: string) => {
-      setPendingList((pending) => {
-        const item = items[position];
-        if (!item) return pending;
-        const next = [
-          ...pending,
-          { item_id: item.item_id, mode, verdict, ts: new Date().toISOString() },
-        ];
-        try {
-          localStorage.setItem(draftKey(mode), JSON.stringify(next));
-        } catch {}
-        if (next.length >= FLUSH_AT) queueMicrotask(flush);
-        return next;
-      });
+      const item = items[position];
+      if (!item) return;
+      const next = [
+        ...pendingRef.current,
+        { item_id: item.item_id, mode, verdict, ts: new Date().toISOString() },
+      ];
+      setPending(next);
       setPosition((p) => p + 1);
+      if (next.length >= FLUSH_AT) queueMicrotask(flush);
     },
-    [items, position, mode, flush],
+    [items, position, mode, setPending, flush],
   );
 
   const undo = useCallback(() => {
-    setPendingList((pending) => {
-      if (pending.length === 0) return pending;
-      const next = pending.slice(0, -1);
-      try {
-        localStorage.setItem(draftKey(mode), JSON.stringify(next));
-      } catch {}
-      setPosition((p) => Math.max(0, p - 1));
-      return next;
-    });
-  }, [mode]);
+    if (pendingRef.current.length === 0) return;
+    setPending(pendingRef.current.slice(0, -1));
+    setPosition((p) => Math.max(0, p - 1));
+  }, [setPending]);
 
   const skip = useCallback(() => setPosition((p) => p + 1), []);
 
@@ -106,19 +118,25 @@ export function useReview(mode: string) {
       if (itemIds.length === 0) return;
       const ids = new Set(itemIds);
       const stamped = itemIds.map((item_id) => ({
-        item_id, mode, verdict, ts: new Date().toISOString(),
+        item_id,
+        mode,
+        verdict,
+        ts: new Date().toISOString(),
       }));
-      setPendingList((pending) => {
-        const next = [...pending, ...stamped];
-        try {
-          localStorage.setItem(draftKey(mode), JSON.stringify(next));
-        } catch {}
-        return next;
-      });
-      setItems((existing) => existing.filter((i) => !ids.has(i.item_id)));
+      setPending([...pendingRef.current, ...stamped]);
+
+      const removedBeforePosition = items
+        .slice(0, position)
+        .filter((i) => ids.has(i.item_id)).length;
+      const newItems = items.filter((i) => !ids.has(i.item_id));
+      setItems(newItems);
+      setPosition(
+        Math.min(Math.max(position - removedBeforePosition, 0), newItems.length),
+      );
+
       queueMicrotask(flush);
     },
-    [mode, flush],
+    [items, position, mode, setPending, flush],
   );
 
   return {
