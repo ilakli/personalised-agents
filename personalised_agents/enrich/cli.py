@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from personalised_agents.claude_batch import AnthropicBatchClient
-from personalised_agents.config import Config, load_config
+from personalised_agents.config import Config, MissingSecretError, load_config
 from personalised_agents.curate.store import load_effective_decisions
 from personalised_agents.enrich.clusters import cluster_pages, label_clusters
 from personalised_agents.enrich.fetch import default_fetch, fetch_pages
@@ -93,6 +93,15 @@ def run(args: argparse.Namespace) -> int:
         f"{len(gate.undecided)} undecided (skipped)."
     )
 
+    try:
+        client = make_batch_client(config)
+    except MissingSecretError:
+        print(
+            "ANTHROPIC_API_KEY is not set; set it before running enrich --confirmed.",
+            file=sys.stderr,
+        )
+        return 1
+
     kept_domains = set(gate.kept)
     confirmed = [r for r in kept_records if domain_of(r.url) in kept_domains]
 
@@ -107,7 +116,6 @@ def run(args: argparse.Namespace) -> int:
     )
     print(f"Fetched {len(pages)} pages.")
 
-    client = make_batch_client(config)
     pages = summarise_pages(
         pages,
         client,

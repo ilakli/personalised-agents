@@ -5,6 +5,7 @@ import pytest
 
 import personalised_agents.enrich.cli as enrich_cli
 from personalised_agents.cli import main
+from personalised_agents.config import MissingSecretError
 from personalised_agents.curate.store import Decision, append_decision, domain_item_id
 from personalised_agents.extract.records import HistoryRecord, write_jsonl
 
@@ -119,6 +120,29 @@ def test_vetoed_and_undecided_domains_are_not_fetched(workspace, capsys):
     cli_module.FETCH_FN = spy
     main(args(workspace, "--confirmed"))
     assert all("docs.example.com" in url for url in fetched)
+
+
+def test_confirmed_checks_api_key_before_fetching(workspace, capsys, monkeypatch):
+    main(args(workspace, "--filter"))
+    keep(workspace, "docs.example.com")
+
+    fetched = []
+
+    def spy(url):
+        fetched.append(url)
+        return "text"
+
+    monkeypatch.setattr(enrich_cli, "FETCH_FN", spy)
+
+    def raise_missing_secret(config):
+        raise MissingSecretError("ANTHROPIC_API_KEY is not set")
+
+    monkeypatch.setattr(enrich_cli, "make_batch_client", raise_missing_secret)
+
+    code = main(args(workspace, "--confirmed"))
+    assert code == 1
+    assert "ANTHROPIC_API_KEY" in capsys.readouterr().err
+    assert fetched == []
 
 
 def test_no_bypass_flag_exists():

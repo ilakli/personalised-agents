@@ -1,7 +1,15 @@
 import json
 from datetime import datetime, timezone
 
-from personalised_agents.enrich.fetch import PageRecord, fetch_pages, load_pages
+import trafilatura
+
+from personalised_agents.enrich.fetch import (
+    FetchFailedError,
+    PageRecord,
+    default_fetch,
+    fetch_pages,
+    load_pages,
+)
 from personalised_agents.enrich.scoring import UrlScore
 
 NOW = datetime(2026, 8, 31, tzinfo=timezone.utc)
@@ -69,3 +77,34 @@ def test_page_id_is_stable_hex(tmp_path):
     [page] = run(tmp_path, [score("https://docs.example.com/a")], lambda url: "x")
     assert len(page.page_id) == 16
     int(page.page_id, 16)
+
+
+def test_default_fetch_raises_when_download_fails(monkeypatch):
+    monkeypatch.setattr(trafilatura, "fetch_url", lambda url: None)
+    try:
+        default_fetch("https://docs.example.com/missing")
+        assert False, "expected FetchFailedError"
+    except FetchFailedError:
+        pass
+
+
+def test_default_fetch_returns_none_when_extract_fails(monkeypatch):
+    monkeypatch.setattr(trafilatura, "fetch_url", lambda url: "<html></html>")
+    monkeypatch.setattr(trafilatura, "extract", lambda html: None)
+    assert default_fetch("https://docs.example.com/js-only") is None
+
+
+def test_default_fetch_returns_extracted_text(monkeypatch):
+    monkeypatch.setattr(trafilatura, "fetch_url", lambda url: "<html>body</html>")
+    monkeypatch.setattr(trafilatura, "extract", lambda html: "body text")
+    assert default_fetch("https://docs.example.com/a") == "body text"
+
+
+def test_fetch_failed_error_is_caught_by_fetch_pages(tmp_path):
+    def raiser(url):
+        raise FetchFailedError(f"download failed: {url}")
+
+    pages = run(tmp_path, [score("https://docs.example.com/a")], raiser)
+    assert pages == []
+    log = [json.loads(l) for l in (tmp_path / "fetch_log.jsonl").read_text().splitlines()]
+    assert log[0]["url"] == "https://docs.example.com/a"

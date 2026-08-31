@@ -1,4 +1,5 @@
 import json
+import unicodedata
 from pathlib import Path
 
 import pytest
@@ -26,9 +27,19 @@ def test_canonical_json_sorts_keys_and_uses_tight_separators():
 
 
 def test_canonical_json_nfc_normalizes_strings():
-    composed = "café"          # é as one codepoint
-    decomposed = "café"       # e + combining accent
+    composed = "café"  # é as one codepoint (U+00E9)
+    decomposed = unicodedata.normalize("NFD", composed)  # e + combining accent (U+0301)
+    assert composed != decomposed  # sanity: the two forms are genuinely distinct
     assert canonical_json({"k": composed}) == canonical_json({"k": decomposed})
+
+
+def test_item_id_nfc_normalizes_domain_names():
+    composed = "café.example.org"
+    decomposed = unicodedata.normalize("NFD", composed)
+    assert composed != decomposed
+    assert item_id({"type": "domain", "domain": composed}) == item_id(
+        {"type": "domain", "domain": decomposed}
+    )
 
 
 def test_canonical_json_rejects_floats():
@@ -73,3 +84,15 @@ def test_golden_vectors_lock_the_hashing():
     assert len(vectors["items"]) >= 4
     for entry in vectors["items"]:
         assert item_id(entry["payload"]) == entry["item_id"]
+
+
+def test_golden_fold_vectors_lock_log_folding(tmp_path):
+    vectors = json.loads(VECTORS.read_text())
+    for case in vectors["fold"]:
+        path = tmp_path / f"{case['name']}.jsonl"
+        with path.open("w", encoding="utf-8") as handle:
+            for raw in case["lines"]:
+                handle.write(json.dumps(raw) + "\n")
+        effective = load_effective_decisions(path)
+        actual = {item: decision.verdict for item, decision in effective.items()}
+        assert actual == case["effective"], case["name"]

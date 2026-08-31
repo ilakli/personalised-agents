@@ -15,6 +15,11 @@ from typing import Callable, Sequence
 from personalised_agents.enrich.scoring import UrlScore
 
 
+class FetchFailedError(RuntimeError):
+    """Raised when the download itself failed (404/DNS/timeout/etc.), as
+    distinct from a successful download that yields no extractable text."""
+
+
 @dataclass(frozen=True)
 class PageRecord:
     url: str
@@ -36,7 +41,9 @@ class PageRecord:
 def write_page(page: PageRecord, pages_dir: Path) -> Path:
     pages_dir.mkdir(parents=True, exist_ok=True)
     path = pages_dir / f"{page.page_id}.json"
-    path.write_text(json.dumps(asdict(page), ensure_ascii=False, indent=2) + "\n")
+    path.write_text(
+        json.dumps(asdict(page), ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
     return path
 
 
@@ -86,17 +93,20 @@ def load_pages(pages_dir: str | Path) -> list[PageRecord]:
     pages_dir = Path(pages_dir)
     pages = []
     for path in sorted(pages_dir.glob("*.json")):
-        raw = json.loads(path.read_text())
+        raw = json.loads(path.read_text(encoding="utf-8"))
         pages.append(PageRecord(**raw))
     pages.sort(key=lambda p: (-p.score, p.url))
     return pages
 
 
 def default_fetch(url: str) -> str | None:
-    """Real network fetch. Never imported by tests."""
+    """Real network fetch. `fetch_url` returning None means the download
+    itself failed (404/DNS/timeout/etc.) — that's a loggable failure, not a
+    degrade, so it raises. A successful download that yields no extractable
+    text (JS-only/paywalled pages) degrades to None."""
     from trafilatura import extract, fetch_url
 
     downloaded = fetch_url(url)
     if not downloaded:
-        return None
+        raise FetchFailedError(f"download failed: {url}")
     return extract(downloaded) or None

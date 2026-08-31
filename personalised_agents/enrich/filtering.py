@@ -45,6 +45,8 @@ def is_blocked_url(url: str, extra_keywords: tuple[str, ...] = ()) -> bool:
         parts = urlsplit(url)
     except ValueError:
         return True
+    if parts.username is not None or parts.password is not None:
+        return True
     if parts.scheme not in ("http", "https"):
         return True
     host = (parts.hostname or "").lower()
@@ -58,10 +60,12 @@ def is_blocked_url(url: str, extra_keywords: tuple[str, ...] = ()) -> bool:
     if any(keyword in path for keyword in DEFAULT_PATH_KEYWORDS + extra_keywords_lower):
         return True
     params = {name.lower() for name in parse_qs(parts.query)}
-    if any(secret in params for secret in SECRET_QUERY_PARAMS):
-        return True
     fragment_params = {name.lower() for name in parse_qs(parts.fragment)}
-    return any(secret in fragment_params for secret in SECRET_QUERY_PARAMS)
+    return any(
+        secret in name
+        for name in params | fragment_params
+        for secret in SECRET_QUERY_PARAMS
+    )
 
 
 def filter_records(

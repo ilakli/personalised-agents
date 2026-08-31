@@ -30,12 +30,12 @@ def write_candidates(
             for stat in stats
         ],
     }
-    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
+    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return len(stats)
 
 
 def read_candidates(path: str | Path) -> list[str]:
-    payload = json.loads(Path(path).read_text())
+    payload = json.loads(Path(path).read_text(encoding="utf-8"))
     return [entry["domain"] for entry in payload["domains"]]
 
 

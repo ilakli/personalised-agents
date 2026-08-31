@@ -52,6 +52,86 @@
         ]
       },
       "item_id": "cd41684cec97b370bc1760901f16add29cff1f0a0900389f7477bf220186b0c0"
+    },
+    {
+      "payload": {
+        "type": "domain",
+        "domain": "café.example.org"
+      },
+      "item_id": "f5c72648bc117054d40845d11db9781dfde3f21538611ef8dd83ed0b5935c8c8"
+    }
+  ],
+  "fold": [
+    {
+      "name": "last-write-wins",
+      "lines": [
+        {
+          "item_id": "ff899f33e7f11dd9438af5c866258ab3f06788d34f9ba175938502bf22b71575",
+          "mode": "domains",
+          "verdict": "keep",
+          "ts": "2026-08-31T00:00:00+00:00",
+          "payload": null,
+          "reason": null
+        },
+        {
+          "item_id": "ff899f33e7f11dd9438af5c866258ab3f06788d34f9ba175938502bf22b71575",
+          "mode": "domains",
+          "verdict": "veto",
+          "ts": "2026-08-31T01:00:00+00:00",
+          "payload": null,
+          "reason": null
+        }
+      ],
+      "effective": {
+        "ff899f33e7f11dd9438af5c866258ab3f06788d34f9ba175938502bf22b71575": "veto"
+      }
+    },
+    {
+      "name": "undecided-clears",
+      "lines": [
+        {
+          "item_id": "ff899f33e7f11dd9438af5c866258ab3f06788d34f9ba175938502bf22b71575",
+          "mode": "domains",
+          "verdict": "keep",
+          "ts": "2026-08-31T00:00:00+00:00",
+          "payload": null,
+          "reason": null
+        },
+        {
+          "item_id": "ff899f33e7f11dd9438af5c866258ab3f06788d34f9ba175938502bf22b71575",
+          "mode": "domains",
+          "verdict": "undecided",
+          "ts": "2026-08-31T01:00:00+00:00",
+          "payload": null,
+          "reason": null
+        }
+      ],
+      "effective": {}
+    },
+    {
+      "name": "multiple-items-independent",
+      "lines": [
+        {
+          "item_id": "ff899f33e7f11dd9438af5c866258ab3f06788d34f9ba175938502bf22b71575",
+          "mode": "domains",
+          "verdict": "keep",
+          "ts": "2026-08-31T00:00:00+00:00",
+          "payload": null,
+          "reason": null
+        },
+        {
+          "item_id": "bf2d9ef75544071bc4aacd9386bf6c97712455dcd78956b5ddca5684cee89b95",
+          "mode": "domains",
+          "verdict": "veto",
+          "ts": "2026-08-31T00:00:01+00:00",
+          "payload": null,
+          "reason": null
+        }
+      ],
+      "effective": {
+        "ff899f33e7f11dd9438af5c866258ab3f06788d34f9ba175938502bf22b71575": "keep",
+        "bf2d9ef75544071bc4aacd9386bf6c97712455dcd78956b5ddca5684cee89b95": "veto"
+      }
     }
   ]
 }
