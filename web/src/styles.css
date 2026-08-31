@@ -1,0 +1,14 @@
+:root { font-family: ui-monospace, "SF Mono", Menlo, monospace; color: #1a1a1a; background: #fafafa; }
+body { margin: 0; }
+.shell { max-width: 720px; margin: 2rem auto; padding: 0 1rem; }
+.tabs { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
+.tabs button { padding: 0.4rem 0.9rem; border: 1px solid #ccc; background: #fff; cursor: pointer; }
+.tabs button.active { background: #1a1a1a; color: #fff; }
+.progress { color: #666; margin-bottom: 1rem; }
+.card { border: 1px solid #ddd; background: #fff; padding: 1.2rem; }
+.card h2 { margin: 0 0 0.5rem; font-size: 1.1rem; word-break: break-all; }
+.meta { color: #666; font-size: 0.85rem; }
+.summary { margin-top: 0.8rem; line-height: 1.45; }
+.keys { margin-top: 1.2rem; color: #888; font-size: 0.8rem; }
+.done { color: #2a7; font-size: 1.2rem; }
+kbd { border: 1px solid #bbb; border-radius: 3px; padding: 0 4px; background: #f0f0f0; }
