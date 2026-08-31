@@ -20,8 +20,12 @@ function normalize(value: unknown): Json {
   if (Array.isArray(value)) return value.map(normalize);
   if (typeof value === "object" && value !== undefined) {
     const out: { [key: string]: Json } = {};
-    for (const key of Object.keys(value as object).map((k) => k.normalize("NFC")).sort()) {
-      out[key] = normalize((value as Record<string, unknown>)[key]);
+    const pairs: Array<[string, string]> = Object.keys(value as object).map(
+      (k) => [k, k.normalize("NFC")]
+    );
+    pairs.sort((a, b) => a[1].localeCompare(b[1]));
+    for (const [origKey, nfcKey] of pairs) {
+      out[nfcKey] = normalize((value as Record<string, unknown>)[origKey]);
     }
     return out;
   }

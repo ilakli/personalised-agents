@@ -39,6 +39,19 @@ describe("canonicalJson", () => {
   test("renders booleans as booleans", () => {
     expect(canonicalJson({ a: true, b: 1 })).toBe('{"a":true,"b":1}');
   });
+
+  test("handles NFD-decomposed object keys", () => {
+    // Create an object with an NFD-decomposed key using String.fromCharCode
+    // NFD form of 'café' is 'café' (e + combining acute)
+    const nfdKey = "caf" + String.fromCharCode(0x0065, 0x0301);  // e + combining acute
+    const obj: Record<string, unknown> = {};
+    obj[nfdKey] = 42;
+
+    // Should produce the same canonical JSON as the composed-key version
+    const composedObj = { café: 42 };  // NFC form
+    expect(canonicalJson(obj)).toBe(canonicalJson(composedObj));
+    expect(itemId(obj)).toBe(itemId(composedObj));
+  });
 });
 
 describe("golden vectors (the Python/TS drift guard)", () => {
