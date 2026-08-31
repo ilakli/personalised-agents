@@ -61,10 +61,13 @@ export function useReview(mode: string) {
     }
   }, []);
 
-  const flush = useCallback(
-    () => postBatch(pendingRef.current, () => setPending([])),
-    [postBatch, setPending],
-  );
+  const flush = useCallback(() => {
+    // Capture the batch being posted; entries are append-only, so whatever
+    // pendingRef gains while this POST is in flight lands after `batch` and
+    // survives — only the posted prefix is removed on success.
+    const batch = pendingRef.current.slice();
+    return postBatch(batch, () => setPending(pendingRef.current.slice(batch.length)));
+  }, [postBatch, setPending]);
 
   useEffect(() => {
     let stored: Recorded[] = [];

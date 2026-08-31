@@ -158,4 +158,56 @@ describe("useReview", () => {
     expect(result.current.position).toBe(2);
     expect(result.current.pending).toBe(2);
   });
+
+  test("a verdict recorded while a flush is in flight is not lost", async () => {
+    let resolvePost!: () => void;
+    const postGate = new Promise<void>((resolve) => {
+      resolvePost = resolve;
+    });
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes("/api/queue/")) {
+        return new Response(JSON.stringify(QUEUE), { status: 200 });
+      }
+      if (String(url).includes("/api/decisions")) {
+        posted.push(JSON.parse(String(init!.body)));
+        await postGate; // gate the first POST; a fresh Response per call (bodies are single-read)
+        return new Response(JSON.stringify({ appended: 1 }), { status: 200 });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    }));
+
+    const { result } = renderHook(() => useReview("domains"));
+    await waitFor(() => expect(result.current.items.length).toBe(2));
+
+    act(() => result.current.verdict("keep")); // item a, buffered
+
+    let flushPromise!: Promise<void>;
+    act(() => {
+      flushPromise = result.current.flush(); // POST for [a] is now in flight, unresolved
+    });
+
+    act(() => result.current.verdict("veto")); // item b, recorded mid-flush
+    expect(result.current.pending).toBe(2); // both still buffered locally
+
+    resolvePost();
+    await act(async () => {
+      await flushPromise;
+    });
+
+    expect(posted.length).toBe(1);
+    expect(posted[0].decisions.length).toBe(1);
+    expect(posted[0].decisions[0].item_id).toBe("a".repeat(64));
+    expect(result.current.pending).toBe(1); // item b survives the flush
+    const draft = JSON.parse(localStorage.getItem("curate-draft-domains")!);
+    expect(draft.length).toBe(1);
+    expect(draft[0].item_id).toBe("b".repeat(64));
+
+    await act(async () => {
+      await result.current.flush(); // a subsequent flush posts exactly the survivor
+    });
+    expect(posted.length).toBe(2);
+    expect(posted[1].decisions.length).toBe(1);
+    expect(posted[1].decisions[0].item_id).toBe("b".repeat(64));
+    expect(result.current.pending).toBe(0);
+  });
 });
