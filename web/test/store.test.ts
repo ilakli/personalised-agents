@@ -40,6 +40,12 @@ describe("canonicalJson", () => {
     expect(canonicalJson({ a: true, b: 1 })).toBe('{"a":true,"b":1}');
   });
 
+  test("sorts keys by codepoint order, not locale collation", () => {
+    expect(canonicalJson({ Domain: "x", _internal: 1, domain2: "y" })).toBe(
+      '{"Domain":"x","_internal":1,"domain2":"y"}',
+    );
+  });
+
   test("handles NFD-decomposed object keys", () => {
     // Create an object with an NFD-decomposed key using String.fromCharCode
     // NFD form of 'café' is 'café' (e + combining acute)

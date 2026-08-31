@@ -23,7 +23,7 @@ function normalize(value: unknown): Json {
     const pairs: Array<[string, string]> = Object.keys(value as object).map(
       (k) => [k, k.normalize("NFC")]
     );
-    pairs.sort((a, b) => a[1].localeCompare(b[1]));
+    pairs.sort((a, b) => (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
     for (const [origKey, nfcKey] of pairs) {
       out[nfcKey] = normalize((value as Record<string, unknown>)[origKey]);
     }
