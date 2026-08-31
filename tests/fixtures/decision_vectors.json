@@ -1,0 +1,57 @@
+{
+  "items": [
+    {
+      "payload": {
+        "type": "domain",
+        "domain": "docs.example.com"
+      },
+      "item_id": "262c02ac82247865b1eb6fd979d999d2f74f6736868b4d7a91852e6f5019b62b"
+    },
+    {
+      "payload": {
+        "type": "domain",
+        "domain": "café.example.org"
+      },
+      "item_id": "f5c72648bc117054d40845d11db9781dfde3f21538611ef8dd83ed0b5935c8c8"
+    },
+    {
+      "payload": {
+        "type": "page",
+        "url": "https://example.com/a?b=1"
+      },
+      "item_id": "344623e258b5f1de050abf23f8d7dbad1e566bb5f4123ae25f774152b06d717e"
+    },
+    {
+      "payload": {
+        "type": "example",
+        "example_type": "recall",
+        "messages": [
+          {
+            "role": "user",
+            "content": "what did I read about widgets?"
+          },
+          {
+            "role": "assistant",
+            "content": "You read two pages on example.com."
+          }
+        ],
+        "grounding": [
+          "page-0001",
+          "page-0002"
+        ]
+      },
+      "item_id": "eeea7ec0206b28e2f8edf155227354c161fc43ec4b4aa888488bf06e11b72b55"
+    },
+    {
+      "payload": {
+        "type": "eval_pair",
+        "prompt": "rank these",
+        "answers": [
+          "alpha",
+          "beta"
+        ]
+      },
+      "item_id": "cd41684cec97b370bc1760901f16add29cff1f0a0900389f7477bf220186b0c0"
+    }
+  ]
+}
