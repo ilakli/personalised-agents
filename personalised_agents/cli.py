@@ -6,6 +6,7 @@ import argparse
 import sys
 
 from personalised_agents import __version__
+from personalised_agents.enrich import cli as enrich_cli
 from personalised_agents.extract import cli as extract_cli
 
 
@@ -17,6 +18,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=__version__)
     subparsers = parser.add_subparsers(dest="command", metavar="COMMAND")
     extract_cli.add_parser(subparsers)
+    enrich_cli.add_parser(subparsers)
     return parser
 
 

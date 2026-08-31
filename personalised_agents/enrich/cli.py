@@ -1,0 +1,140 @@
+"""The `enrich` subcommand. Two phases:
+
+  enrich --filter     privacy filter -> data/review/candidate_domains.json, stop
+  enrich --confirmed  fetch + summarise + profile for explicitly kept domains
+
+The privacy filter runs first in BOTH phases, and the gate has no bypass.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+from personalised_agents.claude_batch import AnthropicBatchClient
+from personalised_agents.config import Config, load_config
+from personalised_agents.curate.store import load_effective_decisions
+from personalised_agents.enrich.clusters import cluster_pages, label_clusters
+from personalised_agents.enrich.fetch import default_fetch, fetch_pages
+from personalised_agents.enrich.filtering import domain_of, filter_records
+from personalised_agents.enrich.gate import read_candidates, resolve_gate, write_candidates
+from personalised_agents.enrich.profile import CorpusStats, render_profile, write_profile
+from personalised_agents.enrich.scoring import domain_stats, score_urls
+from personalised_agents.enrich.summarise import summarise_pages
+from personalised_agents.enrich.trails import build_trails, write_trails
+from personalised_agents.enrich.trends import compute_trends
+from personalised_agents.extract.records import read_jsonl
+
+FETCH_FN = default_fetch
+
+
+def make_batch_client(config: Config) -> AnthropicBatchClient:
+    return AnthropicBatchClient(poll_seconds=config.enrich.batch_poll_seconds)
+
+
+def add_parser(subparsers: argparse._SubParsersAction) -> None:
+    parser = subparsers.add_parser(
+        "enrich", help="Privacy-filter history, review domains, build the corpus"
+    )
+    parser.add_argument("--config", default="config.yaml")
+    phase = parser.add_mutually_exclusive_group(required=True)
+    phase.add_argument("--filter", action="store_true", dest="filter_phase")
+    phase.add_argument("--confirmed", action="store_true")
+    parser.add_argument("--history", default="data/history.jsonl")
+    parser.add_argument("--decisions", default=None)
+    parser.add_argument("--review-dir", default=None)
+    parser.add_argument("--corpus-dir", default=None)
+    parser.set_defaults(func=run)
+
+
+def run(args: argparse.Namespace) -> int:
+    config = load_config(args.config)
+    enrich = config.enrich
+    review_dir = Path(args.review_dir or enrich.review_dir)
+    corpus_dir = Path(args.corpus_dir or enrich.corpus_dir)
+    decisions_path = Path(args.decisions or enrich.decisions_path)
+    history_path = Path(args.history)
+
+    if not history_path.exists():
+        print(f"No history at {history_path}; run extract first.", file=sys.stderr)
+        return 1
+
+    records = read_jsonl(history_path)
+    kept_records, dropped = filter_records(records, enrich.blocklist_extra)
+    print(f"Privacy filter: kept {len(kept_records)} records, dropped {len(dropped)}.")
+
+    candidates_path = review_dir / "candidate_domains.json"
+
+    if args.filter_phase:
+        stats = domain_stats(kept_records)
+        count = write_candidates(stats, candidates_path, datetime.now(timezone.utc))
+        print(f"Wrote {count} candidate domains to {candidates_path}.")
+        print("Review them (curate --mode domains), then re-run: enrich --confirmed")
+        return 0
+
+    if not candidates_path.exists():
+        print(f"No candidates at {candidates_path}; run enrich --filter first.", file=sys.stderr)
+        return 1
+
+    gate = resolve_gate(
+        read_candidates(candidates_path), load_effective_decisions(decisions_path)
+    )
+    if not gate.kept:
+        print(
+            "The review gate requires explicit keep decisions; none found. "
+            "Review your domains in curate --mode domains.",
+            file=sys.stderr,
+        )
+        return 1
+    print(
+        f"Gate: {len(gate.kept)} kept, {len(gate.vetoed)} vetoed, "
+        f"{len(gate.undecided)} undecided (skipped)."
+    )
+
+    kept_domains = set(gate.kept)
+    confirmed = [r for r in kept_records if domain_of(r.url) in kept_domains]
+
+    scores = score_urls(confirmed)
+    pages = fetch_pages(
+        scores,
+        FETCH_FN,
+        max_pages=enrich.top_pages,
+        delay_seconds=enrich.fetch_delay_seconds,
+        pages_dir=corpus_dir / "pages",
+        log_path=corpus_dir / "fetch_log.jsonl",
+    )
+    print(f"Fetched {len(pages)} pages.")
+
+    client = make_batch_client(config)
+    pages = summarise_pages(
+        pages,
+        client,
+        model=enrich.summary_model,
+        text_limit=enrich.page_text_limit,
+        pages_dir=corpus_dir / "pages",
+    )
+    print("Summaries done.")
+
+    groups = cluster_pages(pages, n_clusters=enrich.clusters)
+    clusters = label_clusters(groups, client, model=enrich.label_model)
+
+    now = datetime.now(timezone.utc)
+    trends = compute_trends(
+        confirmed, now=now,
+        recent_days=enrich.recent_days, min_visits=enrich.min_trend_visits,
+    )
+    trail_count = write_trails(build_trails(confirmed), corpus_dir / "trails.jsonl")
+
+    all_times = [t for r in confirmed for t in r.visit_times]
+    stats = CorpusStats(
+        page_count=len(pages),
+        domain_count=len({p.domain for p in pages}),
+        first_visit=min(all_times).date().isoformat() if all_times else "-",
+        last_visit=max(all_times).date().isoformat() if all_times else "-",
+    )
+    write_profile(render_profile(clusters, trends, stats, now), corpus_dir / "profile.md")
+
+    print(f"Corpus ready: {corpus_dir}/pages, trails.jsonl ({trail_count}), profile.md")
+    return 0
