@@ -96,3 +96,20 @@ def test_golden_fold_vectors_lock_log_folding(tmp_path):
         effective = load_effective_decisions(path)
         actual = {item: decision.verdict for item, decision in effective.items()}
         assert actual == case["effective"], case["name"]
+
+
+def test_fixture_carries_a_genuinely_decomposed_domain():
+    import unicodedata
+
+    vectors = json.loads(VECTORS.read_text(encoding="utf-8"))
+    composed = "café.example.org"
+    decomposed = unicodedata.normalize("NFD", composed)
+    assert composed != decomposed  # sanity: 16 vs 17 code points
+    entries = [
+        e for e in vectors["items"]
+        if e["payload"].get("domain") == decomposed
+        and e["payload"]["domain"] != composed
+    ]
+    assert len(entries) == 1, "fixture must hold one genuinely NFD domain payload"
+    # NFC normalization makes it hash identically to the composed spelling.
+    assert entries[0]["item_id"] == item_id({"type": "domain", "domain": composed})
