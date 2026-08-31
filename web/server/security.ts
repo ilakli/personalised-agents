@@ -8,7 +8,7 @@ const ALLOWED_HOSTS = new Set(["127.0.0.1", "localhost"]);
 
 export function hostGuard(): MiddlewareHandler {
   return async (c, next) => {
-    const host = (c.req.header("host") ?? "").split(":")[0].toLowerCase();
+    const host = (c.req.header("host") ?? "").toLowerCase().replace(/:\d+$/, "");
     if (!ALLOWED_HOSTS.has(host)) return c.text("forbidden host", 403);
     await next();
   };
@@ -21,6 +21,7 @@ function safeEqual(a: string, b: string): boolean {
 }
 
 export function tokenGuard(token: string): MiddlewareHandler {
+  if (!token) throw new Error("tokenGuard requires a non-empty token");
   return async (c, next) => {
     const presented = c.req.header("x-curate-token") ?? c.req.query("token") ?? "";
     if (!safeEqual(presented, token)) return c.text("missing or invalid token", 401);

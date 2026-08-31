@@ -27,6 +27,12 @@ describe("hostGuard", () => {
     const res = await app.request(withHost("evil.example.com", "/"));
     expect(res.status).toBe(403);
   });
+
+  test("rejects host with trailing malicious domain after port", async () => {
+    const app = makeApp();
+    const res = await app.request(new Request("http://127.0.0.1/", { headers: { Host: "127.0.0.1:8787:evil.com" } }));
+    expect(res.status).toBe(403);
+  });
 });
 
 describe("tokenGuard", () => {
@@ -48,5 +54,9 @@ describe("tokenGuard", () => {
     const bad = await app.request(withHost("127.0.0.1", "/api/ping", { "X-Curate-Token": "nope" }));
     expect(bad.status).toBe(401);
     expect((await app.request(withHost("127.0.0.1", "/"))).status).toBe(200);
+  });
+
+  test("tokenGuard throws when initialized with empty token", () => {
+    expect(() => tokenGuard("")).toThrow();
   });
 });
