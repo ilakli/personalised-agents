@@ -25,9 +25,14 @@ export function useReview(mode: string) {
   // pendingRef is the single source of truth for the pending buffer: it is
   // always current, even from inside async callbacks. pendingList mirrors it
   // for rendering. All writes go through setPending, which keeps the ref,
-  // the state, and the localStorage draft in sync.
+  // the state, and the localStorage draft in sync. Invariant relied on by
+  // flush()'s success handler: entries are append-only, AND undo() never
+  // pops into the in-flight prefix (guarded by inFlightCount below) — so the
+  // posted batch is always exactly the first `batch.length` entries of
+  // whatever pendingRef holds by the time the POST resolves.
   const pendingRef = useRef<Recorded[]>([]);
   const flushing = useRef(false);
+  const inFlightCount = useRef(0);
 
   const setPending = useCallback(
     (next: Recorded[]) => {
@@ -49,6 +54,7 @@ export function useReview(mode: string) {
   const postBatch = useCallback(async (batch: Recorded[], onSuccess: () => void) => {
     if (flushing.current || batch.length === 0) return;
     flushing.current = true;
+    inFlightCount.current = batch.length;
     try {
       await postJson("/api/decisions", { decisions: batch });
       setDecided((d) => d + batch.length);
@@ -58,13 +64,13 @@ export function useReview(mode: string) {
       // for the one-off restore case below); retried on the next flush
     } finally {
       flushing.current = false;
+      inFlightCount.current = 0;
     }
   }, []);
 
   const flush = useCallback(() => {
-    // Capture the batch being posted; entries are append-only, so whatever
-    // pendingRef gains while this POST is in flight lands after `batch` and
-    // survives — only the posted prefix is removed on success.
+    // Capture the batch being posted (see the invariant note on pendingRef
+    // above) — only this prefix is removed on success.
     const batch = pendingRef.current.slice();
     return postBatch(batch, () => setPending(pendingRef.current.slice(batch.length)));
   }, [postBatch, setPending]);
@@ -110,6 +116,11 @@ export function useReview(mode: string) {
 
   const undo = useCallback(() => {
     if (pendingRef.current.length === 0) return;
+    // Everything currently pending is already inside an in-flight POST body:
+    // popping the tail here would remove an entry the server is about to
+    // persist anyway, and would desync flush()'s batch-length slice on
+    // success. No-op instead; the entry can still be undone once it clears.
+    if (pendingRef.current.length <= inFlightCount.current) return;
     setPending(pendingRef.current.slice(0, -1));
     setPosition((p) => Math.max(0, p - 1));
   }, [setPending]);

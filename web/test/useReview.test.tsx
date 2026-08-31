@@ -210,4 +210,87 @@ describe("useReview", () => {
     expect(posted[1].decisions[0].item_id).toBe("b".repeat(64));
     expect(result.current.pending).toBe(0);
   });
+
+  test("undo is a no-op while its target verdict is already being flushed", async () => {
+    let resolvePost!: () => void;
+    const postGate = new Promise<void>((resolve) => {
+      resolvePost = resolve;
+    });
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes("/api/queue/")) {
+        return new Response(JSON.stringify(QUEUE), { status: 200 });
+      }
+      if (String(url).includes("/api/decisions")) {
+        posted.push(JSON.parse(String(init!.body)));
+        await postGate;
+        return new Response(JSON.stringify({ appended: 1 }), { status: 200 });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    }));
+
+    const { result } = renderHook(() => useReview("domains"));
+    await waitFor(() => expect(result.current.items.length).toBe(2));
+
+    act(() => result.current.verdict("keep")); // item a, buffered
+
+    let flushPromise!: Promise<void>;
+    act(() => {
+      flushPromise = result.current.flush(); // POST for [a] is now in flight, unresolved
+    });
+
+    act(() => result.current.undo()); // a is already being posted: undo is a no-op
+    expect(result.current.pending).toBe(1);
+    expect(result.current.position).toBe(1);
+
+    resolvePost();
+    await act(async () => {
+      await flushPromise;
+    });
+
+    expect(result.current.pending).toBe(0);
+    expect(result.current.decided).toBe(1);
+  });
+
+  test("undo still removes a verdict recorded after a flush started", async () => {
+    let resolvePost!: () => void;
+    const postGate = new Promise<void>((resolve) => {
+      resolvePost = resolve;
+    });
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes("/api/queue/")) {
+        return new Response(JSON.stringify(QUEUE), { status: 200 });
+      }
+      if (String(url).includes("/api/decisions")) {
+        posted.push(JSON.parse(String(init!.body)));
+        await postGate;
+        return new Response(JSON.stringify({ appended: 1 }), { status: 200 });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    }));
+
+    const { result } = renderHook(() => useReview("domains"));
+    await waitFor(() => expect(result.current.items.length).toBe(2));
+
+    act(() => result.current.verdict("keep")); // item a, buffered
+
+    let flushPromise!: Promise<void>;
+    act(() => {
+      flushPromise = result.current.flush(); // POST for [a] is now in flight, unresolved
+    });
+
+    act(() => result.current.verdict("veto")); // item b, recorded mid-flush
+    expect(result.current.pending).toBe(2);
+
+    act(() => result.current.undo()); // removes b, the entry after the in-flight prefix
+    expect(result.current.pending).toBe(1);
+    expect(result.current.position).toBe(1);
+
+    resolvePost();
+    await act(async () => {
+      await flushPromise;
+    });
+
+    expect(result.current.pending).toBe(0); // no over-trim: a was posted, b was undone
+    expect(posted.length).toBe(1);
+  });
 });
