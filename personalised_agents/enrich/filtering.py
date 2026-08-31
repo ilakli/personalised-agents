@@ -51,13 +51,17 @@ def is_blocked_url(url: str, extra_keywords: tuple[str, ...] = ()) -> bool:
     if not host:
         return True
     path = parts.path.lower()
-    keywords = DEFAULT_HOST_KEYWORDS + tuple(k.lower() for k in extra_keywords)
+    extra_keywords_lower = tuple(k.lower() for k in extra_keywords)
+    keywords = DEFAULT_HOST_KEYWORDS + extra_keywords_lower
     if any(keyword in host for keyword in keywords):
         return True
-    if any(keyword in path for keyword in DEFAULT_PATH_KEYWORDS + tuple(extra_keywords)):
+    if any(keyword in path for keyword in DEFAULT_PATH_KEYWORDS + extra_keywords_lower):
         return True
     params = {name.lower() for name in parse_qs(parts.query)}
-    return any(secret in params for secret in SECRET_QUERY_PARAMS)
+    if any(secret in params for secret in SECRET_QUERY_PARAMS):
+        return True
+    fragment_params = {name.lower() for name in parse_qs(parts.fragment)}
+    return any(secret in fragment_params for secret in SECRET_QUERY_PARAMS)
 
 
 def filter_records(

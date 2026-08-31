@@ -63,3 +63,17 @@ def test_filter_records_partitions():
     )
     assert [r.url for r in kept] == ["https://docs.example.com/a"]
     assert [r.url for r in dropped] == ["https://bank.example.com/b"]
+
+
+def test_extra_keywords_mixed_case_on_path():
+    url = "https://docs.example.com/casino"
+    assert not is_blocked_url(url)
+    assert is_blocked_url(url, extra_keywords=("Casino",))
+
+
+def test_access_token_in_fragment_is_blocked():
+    assert is_blocked_url("https://app.example.com/callback#access_token=abc")
+
+
+def test_benign_fragment_is_not_blocked():
+    assert not is_blocked_url("https://docs.example.com/page#section-2")
