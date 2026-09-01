@@ -29,7 +29,11 @@ export function useReview(mode: string) {
   // flush()'s success handler: entries are append-only, AND undo() never
   // pops into the in-flight prefix (guarded by inFlightCount below) — so the
   // posted batch is always exactly the first `batch.length` entries of
-  // whatever pendingRef holds by the time the POST resolves.
+  // whatever pendingRef holds by the time the POST resolves. inFlightCount
+  // is scoped to the flush() path only: the mount-restore batch is never
+  // written into pendingRef in the first place (see postBatch's `gatesUndo`
+  // param below), so it has nothing to do with what undo() is allowed to
+  // pop.
   const pendingRef = useRef<Recorded[]>([]);
   const flushing = useRef(false);
   const inFlightCount = useRef(0);
@@ -50,29 +54,41 @@ export function useReview(mode: string) {
   // (posting the live pendingRef buffer) and the mount-time draft restore
   // (posting a one-off batch read from localStorage). Both respect the same
   // `flushing` gate, so an overlapping call is a no-op rather than a second
-  // POST.
-  const postBatch = useCallback(async (batch: Recorded[], onSuccess: () => void) => {
-    if (flushing.current || batch.length === 0) return;
-    flushing.current = true;
-    inFlightCount.current = batch.length;
-    try {
-      await postJson("/api/decisions", { decisions: batch });
-      setDecided((d) => d + batch.length);
-      onSuccess();
-    } catch {
-      // batch survives (in the ref/localStorage draft, or is simply dropped
-      // for the one-off restore case below); retried on the next flush
-    } finally {
-      flushing.current = false;
-      inFlightCount.current = 0;
-    }
-  }, []);
+  // POST. `gatesUndo` is true only for the flush() path: the mount-restore
+  // batch never touches pendingRef, so it has nothing undo() needs to be
+  // guarded against — setting inFlightCount for it would spuriously block
+  // undo() on fresh, unrelated verdicts recorded while the restore is in
+  // flight.
+  const postBatch = useCallback(
+    async (batch: Recorded[], onSuccess: () => void, gatesUndo: boolean) => {
+      if (flushing.current || batch.length === 0) return;
+      flushing.current = true;
+      if (gatesUndo) inFlightCount.current = batch.length;
+      try {
+        await postJson("/api/decisions", { decisions: batch });
+        setDecided((d) => d + batch.length);
+        onSuccess();
+      } catch {
+        // batch survives (in the ref/localStorage draft, or is simply
+        // dropped for the one-off restore case below); retried on the next
+        // flush
+      } finally {
+        flushing.current = false;
+        if (gatesUndo) inFlightCount.current = 0;
+      }
+    },
+    [],
+  );
 
   const flush = useCallback(() => {
     // Capture the batch being posted (see the invariant note on pendingRef
     // above) — only this prefix is removed on success.
     const batch = pendingRef.current.slice();
-    return postBatch(batch, () => setPending(pendingRef.current.slice(batch.length)));
+    return postBatch(
+      batch,
+      () => setPending(pendingRef.current.slice(batch.length)),
+      true,
+    );
   }, [postBatch, setPending]);
 
   useEffect(() => {
@@ -81,11 +97,15 @@ export function useReview(mode: string) {
       stored = JSON.parse(localStorage.getItem(draftKey(mode)) ?? "[]");
     } catch {}
     if (stored.length) {
-      postBatch(stored, () => {
-        try {
-          localStorage.removeItem(draftKey(mode));
-        } catch {}
-      });
+      postBatch(
+        stored,
+        () => {
+          try {
+            localStorage.removeItem(draftKey(mode));
+          } catch {}
+        },
+        false,
+      );
     }
     getJson(`/api/queue/${mode}`)
       .then((queue) => {

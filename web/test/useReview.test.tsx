@@ -293,4 +293,41 @@ describe("useReview", () => {
     expect(result.current.pending).toBe(0); // no over-trim: a was posted, b was undone
     expect(posted.length).toBe(1);
   });
+
+  test("undo is not gated by an unrelated in-flight mount-restore POST", async () => {
+    localStorage.setItem(
+      "curate-draft-domains",
+      JSON.stringify([{ item_id: "c".repeat(64), mode: "domains", verdict: "keep", ts: "2026-08-31T00:00:00+00:00" }]),
+    );
+    let resolveRestore!: () => void;
+    const restoreGate = new Promise<void>((resolve) => {
+      resolveRestore = resolve;
+    });
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes("/api/queue/")) {
+        return new Response(JSON.stringify(QUEUE), { status: 200 });
+      }
+      if (String(url).includes("/api/decisions")) {
+        posted.push(JSON.parse(String(init!.body)));
+        await restoreGate;
+        return new Response(JSON.stringify({ appended: 1 }), { status: 200 });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    }));
+
+    const { result } = renderHook(() => useReview("domains"));
+    await waitFor(() => expect(result.current.items.length).toBe(2));
+    await waitFor(() => expect(posted.length).toBe(1)); // restore POST fired, still unresolved
+
+    act(() => result.current.verdict("keep")); // fresh verdict, unrelated to the restore batch
+    expect(result.current.pending).toBe(1);
+
+    act(() => result.current.undo()); // must not be gated by the unrelated restore in flight
+    expect(result.current.pending).toBe(0);
+
+    resolveRestore();
+    await waitFor(() => expect(result.current.decided).toBe(1)); // only the restored batch counted
+
+    expect(posted.length).toBe(1); // the undone fresh verdict was never posted
+  });
 });
