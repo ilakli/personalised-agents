@@ -1,9 +1,3 @@
-import subprocess
-from pathlib import Path
-from types import SimpleNamespace
-
-import pytest
-
 import personalised_agents.curate.cli as curate_cli
 from personalised_agents.cli import build_parser, main
 
@@ -133,3 +127,44 @@ def test_no_browser_flag(monkeypatch, tmp_path):
     code = main(["curate", "--web-dir", str(web), "--no-browser"])
     assert code == 0
     assert opened == []
+
+
+def test_timeout_when_server_hangs(monkeypatch, tmp_path, capsys):
+    import threading
+
+    web = tmp_path / "web"
+    (web / "dist").mkdir(parents=True)
+    (web / "dist" / "index.html").write_text("built")
+    (web / "node_modules").mkdir()
+
+    monkeypatch.setattr(curate_cli.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(curate_cli, "URL_TIMEOUT_SECONDS", 0.2)
+
+    event = threading.Event()
+
+    def blocking_stdout():
+        yield "some output that doesn't match\n"
+        event.wait()
+
+    class FakeProc:
+        def __init__(self):
+            self.stdout = blocking_stdout()
+            self.terminated = False
+
+        def wait(self):
+            return 0
+
+        def terminate(self):
+            self.terminated = True
+
+        def poll(self):
+            return None
+
+    proc = FakeProc()
+    monkeypatch.setattr(curate_cli.subprocess, "Popen", lambda *a, **k: proc)
+
+    code = main(["curate", "--web-dir", str(web), "--no-browser"])
+    assert code == 1
+    assert proc.terminated
+    err = capsys.readouterr().err
+    assert "did not start within" in err

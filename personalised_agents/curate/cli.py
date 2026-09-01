@@ -9,15 +9,19 @@ from __future__ import annotations
 
 import argparse
 import os
+import queue
 import re
 import secrets
 import shutil
 import subprocess
 import sys
+import threading
+import time
 import webbrowser
 from pathlib import Path
 
 URL_PATTERN = re.compile(r"(http://127\.0\.0\.1:\d+/\?token=[\w~-]+)")
+URL_TIMEOUT_SECONDS = 30.0
 
 
 def generate_token() -> str:
@@ -43,7 +47,9 @@ def needs_build(web_dir: Path) -> bool:
     built_at = built.stat().st_mtime
     sources = [web_dir / "index.html"]
     for tree in ("src", "server"):
-        sources.extend((web_dir / tree).rglob("*")) if (web_dir / tree).exists() else None
+        tree_path = web_dir / tree
+        if tree_path.exists():
+            sources.extend(tree_path.rglob("*"))
     return any(
         source.is_file() and source.stat().st_mtime > built_at for source in sources
     )
@@ -89,12 +95,45 @@ def run(args: argparse.Namespace) -> int:
         text=True,
     )
 
+    line_queue: queue.Queue[str | None] = queue.Queue()
+
+    def read_lines() -> None:
+        try:
+            for line in child.stdout:  # type: ignore[union-attr]
+                line_queue.put(line)
+        finally:
+            line_queue.put(None)
+
+    reader = threading.Thread(target=read_lines, daemon=True)
+    reader.start()
+
     url = None
     try:
-        for line in child.stdout:  # type: ignore[union-attr]
-            url = parse_server_url(line)
-            if url:
-                break
+        deadline = time.time() + URL_TIMEOUT_SECONDS
+        while True:
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                print(
+                    f"The curate server did not start within {URL_TIMEOUT_SECONDS}s.",
+                    file=sys.stderr,
+                )
+                child.terminate()
+                return 1
+            try:
+                line = line_queue.get(timeout=remaining)
+                if line is None:
+                    break
+                url = parse_server_url(line)
+                if url:
+                    break
+            except queue.Empty:
+                print(
+                    f"The curate server did not start within {URL_TIMEOUT_SECONDS}s.",
+                    file=sys.stderr,
+                )
+                child.terminate()
+                return 1
+
         if url is None:
             print("The curate server did not start (no URL printed).", file=sys.stderr)
             child.terminate()
