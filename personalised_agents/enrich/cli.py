@@ -84,7 +84,7 @@ def run(args: argparse.Namespace) -> int:
     if not gate.kept:
         print(
             "The review gate requires explicit keep decisions; none found. "
-            "Review your domains in curate --mode domains.",
+            "Review your domains: personalised-agents curate.",
             file=sys.stderr,
         )
         return 1

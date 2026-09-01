@@ -61,16 +61,8 @@ Stage 2 — build the corpus. First the local-only pass:
     uv run personalised-agents enrich --filter
 
 This applies the privacy blocklist and writes `data/review/candidate_domains.json`.
-Review the domains (nothing is fetched or uploaded before you approve each one),
-then:
-
-    export ANTHROPIC_API_KEY=...   # summaries use claude-haiku-4-5 via the Batches API
-    uv run personalised-agents enrich --confirmed
-
-Only explicitly kept domains are fetched. Output lands in `data/corpus/`
-(page texts + summaries, interest clusters and trends in `profile.md`,
-session trails in `trails.jsonl`). Cost: roughly single-digit dollars for
-1,500 page summaries on Haiku at batch pricing.
+Review the domains in the curation app below (nothing is fetched or uploaded
+before you approve each one), then come back and finish enriching.
 
 Stage 2½ — review your domains in the curation app (needs node + npm; the
 only stage that does):
@@ -80,8 +72,18 @@ only stage that does):
 Your browser opens a local, token-protected page (127.0.0.1 only — nothing
 is served to the network). Keyboard: `k` keep, `v` veto, `s` skip, `u` undo.
 Decisions land in `data/decisions.jsonl` (append-only; the one data/ file
-worth backing up). The pages tab appears once `enrich --confirmed` has built
-the corpus; page vetoes take effect in the synthesis stage.
+worth backing up). The pages tab has content once `enrich --confirmed` has
+built the corpus; page vetoes take effect in the synthesis stage.
+
+Back in Stage 2, with your domains reviewed:
+
+    export ANTHROPIC_API_KEY=...   # summaries use claude-haiku-4-5 via the Batches API
+    uv run personalised-agents enrich --confirmed
+
+Only explicitly kept domains are fetched. Output lands in `data/corpus/`
+(page texts + summaries, interest clusters and trends in `profile.md`,
+session trails in `trails.jsonl`). Cost: roughly single-digit dollars for
+1,500 page summaries on Haiku at batch pricing.
 
 ## License
 
