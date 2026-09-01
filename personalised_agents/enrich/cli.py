@@ -71,7 +71,7 @@ def run(args: argparse.Namespace) -> int:
         stats = domain_stats(kept_records)
         count = write_candidates(stats, candidates_path, datetime.now(timezone.utc))
         print(f"Wrote {count} candidate domains to {candidates_path}.")
-        print("Review them (curate --mode domains), then re-run: enrich --confirmed")
+        print("Review them: personalised-agents curate  — then re-run: enrich --confirmed")
         return 0
 
     if not candidates_path.exists():

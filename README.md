@@ -26,6 +26,7 @@ expected to be in the low tens of dollars.
 |-------|----------|
 | extract | free (local) |
 | enrich | roughly single-digit dollars for 1,500 page summaries on Haiku at batch pricing |
+| curate | free (local) |
 
 ## Quick start
 
@@ -70,6 +71,17 @@ Only explicitly kept domains are fetched. Output lands in `data/corpus/`
 (page texts + summaries, interest clusters and trends in `profile.md`,
 session trails in `trails.jsonl`). Cost: roughly single-digit dollars for
 1,500 page summaries on Haiku at batch pricing.
+
+Stage 2½ — review your domains in the curation app (needs node + npm; the
+only stage that does):
+
+    uv run personalised-agents curate
+
+Your browser opens a local, token-protected page (127.0.0.1 only — nothing
+is served to the network). Keyboard: `k` keep, `v` veto, `s` skip, `u` undo.
+Decisions land in `data/decisions.jsonl` (append-only; the one data/ file
+worth backing up). The pages tab appears once `enrich --confirmed` has built
+the corpus; page vetoes take effect in the synthesis stage.
 
 ## License
 
