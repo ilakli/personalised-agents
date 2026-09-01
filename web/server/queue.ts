@@ -22,12 +22,19 @@ export interface PageItem {
 
 const decisionsPath = (dataDir: string) => join(dataDir, "decisions.jsonl");
 
+// Tolerates a malformed candidate_domains.json (missing or non-array
+// `domains`) by treating it as empty rather than throwing.
+function readCandidateDomains(
+  path: string,
+): { domain: string; visit_count: number; url_count: number }[] {
+  const parsed = JSON.parse(readFileSync(path, "utf8"));
+  return Array.isArray(parsed?.domains) ? parsed.domains : [];
+}
+
 export function domainsQueue(dataDir: string) {
   const candidatesPath = join(dataDir, "review", "candidate_domains.json");
   if (!existsSync(candidatesPath)) return { items: [], decided: 0, total: 0 };
-  const candidates = JSON.parse(readFileSync(candidatesPath, "utf8")).domains as {
-    domain: string; visit_count: number; url_count: number;
-  }[];
+  const candidates = readCandidateDomains(candidatesPath);
   const effective = loadEffectiveDecisions(decisionsPath(dataDir));
 
   const items: DomainItem[] = [];
@@ -50,7 +57,7 @@ export function pagesQueue(dataDir: string) {
   const kept = new Set<string>();
   const candidatesPath = join(dataDir, "review", "candidate_domains.json");
   if (existsSync(candidatesPath)) {
-    const candidates = JSON.parse(readFileSync(candidatesPath, "utf8")).domains as { domain: string }[];
+    const candidates = readCandidateDomains(candidatesPath);
     for (const c of candidates) {
       const d = effective.get(domainItemId(c.domain));
       if (d && d.mode === "domains" && d.verdict === "keep") kept.add(c.domain);
@@ -63,6 +70,9 @@ export function pagesQueue(dataDir: string) {
   for (const file of readdirSync(pagesDir).filter((f) => f.endsWith(".json"))) {
     const page = JSON.parse(readFileSync(join(pagesDir, file), "utf8"));
     if (!kept.has(page.domain)) continue;
+    // Fetch-degraded pages can carry summary: null + text: null if a run
+    // crashed between fetch and summarise; they have nothing to review.
+    if (!page.summary && page.status !== "ok") continue;
     total += 1;
     const id = itemId({ type: "page", url: page.url });
     const decision = effective.get(id);
@@ -74,6 +84,6 @@ export function pagesQueue(dataDir: string) {
       });
     }
   }
-  items.sort((a, b) => b.score - a.score || a.url.localeCompare(b.url));
+  items.sort((a, b) => b.score - a.score || (a.url < b.url ? -1 : a.url > b.url ? 1 : 0));
   return { items, decided, total };
 }

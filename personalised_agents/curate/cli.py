@@ -59,7 +59,6 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     parser = subparsers.add_parser(
         "curate", help="Review domains and pages in the local curation app"
     )
-    parser.add_argument("--config", default="config.yaml")
     parser.add_argument("--data-dir", default="data")
     parser.add_argument("--web-dir", default="web")
     parser.add_argument("--port", type=int, default=0)
@@ -76,10 +75,18 @@ def run(args: argparse.Namespace) -> int:
 
     if not (web_dir / "node_modules").exists():
         print("First run: installing web dependencies (npm install)...")
-        subprocess.run(["npm", "install"], cwd=web_dir, check=True)
+        try:
+            subprocess.run(["npm", "install"], cwd=web_dir, check=True)
+        except subprocess.CalledProcessError:
+            print("npm install failed; see output above and re-run once it's fixed.", file=sys.stderr)
+            return 1
     if needs_build(web_dir):
         print("Building the curation app (npm run build)...")
-        subprocess.run(["npm", "run", "build"], cwd=web_dir, check=True)
+        try:
+            subprocess.run(["npm", "run", "build"], cwd=web_dir, check=True)
+        except subprocess.CalledProcessError:
+            print("npm run build failed; see output above and re-run once it's fixed.", file=sys.stderr)
+            return 1
 
     token = generate_token()
     env = {**os.environ, "CURATE_TOKEN": token}

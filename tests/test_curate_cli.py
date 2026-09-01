@@ -129,6 +129,46 @@ def test_no_browser_flag(monkeypatch, tmp_path):
     assert opened == []
 
 
+def test_npm_install_failure_is_actionable(monkeypatch, tmp_path, capsys):
+    import subprocess
+
+    web = tmp_path / "web"
+    web.mkdir()  # no node_modules -> npm install path is taken
+
+    monkeypatch.setattr(curate_cli.shutil, "which", lambda name: f"/usr/bin/{name}")
+
+    def fake_run(cmd, **kwargs):
+        raise subprocess.CalledProcessError(1, cmd)
+
+    monkeypatch.setattr(curate_cli.subprocess, "run", fake_run)
+
+    code = main(["curate", "--web-dir", str(web), "--no-browser"])
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "npm install" in err
+    assert "Traceback" not in err
+
+
+def test_npm_build_failure_is_actionable(monkeypatch, tmp_path, capsys):
+    import subprocess
+
+    web = tmp_path / "web"
+    (web / "node_modules").mkdir(parents=True)  # skip install, but no dist -> build path is taken
+
+    monkeypatch.setattr(curate_cli.shutil, "which", lambda name: f"/usr/bin/{name}")
+
+    def fake_run(cmd, **kwargs):
+        raise subprocess.CalledProcessError(1, cmd)
+
+    monkeypatch.setattr(curate_cli.subprocess, "run", fake_run)
+
+    code = main(["curate", "--web-dir", str(web), "--no-browser"])
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "npm run build" in err
+    assert "Traceback" not in err
+
+
 def test_timeout_when_server_hangs(monkeypatch, tmp_path, capsys):
     import threading
 

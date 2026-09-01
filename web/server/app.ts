@@ -8,6 +8,8 @@ import { appendDecision, type Decision } from "./store";
 const MODES = new Set(["domains", "pages"]);
 const VERDICTS = new Set(["keep", "veto", "undecided"]);
 const HEX64 = /^[0-9a-f]{64}$/;
+const MAX_BODY_BYTES = 1_000_000;
+const MAX_BATCH_SIZE = 500;
 
 function validDecision(d: unknown): d is Decision {
   if (typeof d !== "object" || d === null) return false;
@@ -36,13 +38,37 @@ export function makeApp(options: { dataDir: string; token: string; distDir?: str
   });
 
   app.post("/api/decisions", async (c) => {
-    const body = await c.req.json().catch(() => null);
-    const decisions = body?.decisions;
-    if (!Array.isArray(decisions) || decisions.length === 0 || !decisions.every(validDecision)) {
+    const raw = await c.req.text().catch(() => "");
+    if (Buffer.byteLength(raw, "utf8") > MAX_BODY_BYTES) {
+      return c.text("payload too large", 413);
+    }
+    let body: unknown = null;
+    try {
+      body = raw ? JSON.parse(raw) : null;
+    } catch {
+      body = null;
+    }
+    const decisions = (body as { decisions?: unknown } | null)?.decisions;
+    if (!Array.isArray(decisions) || decisions.length === 0) {
+      return c.text("invalid decisions payload", 400);
+    }
+    if (decisions.length > MAX_BATCH_SIZE) {
+      return c.text("too many decisions in one batch", 400);
+    }
+    if (!decisions.every(validDecision)) {
       return c.text("invalid decisions payload", 400);
     }
     const path = join(dataDir, "decisions.jsonl");
-    for (const decision of decisions) appendDecision(path, decision);
+    for (const d of decisions) {
+      appendDecision(path, {
+        item_id: d.item_id,
+        mode: d.mode,
+        verdict: d.verdict,
+        ts: d.ts,
+        payload: d.payload ?? null,
+        reason: d.reason ?? null,
+      });
+    }
     return c.json({ appended: decisions.length });
   });
 

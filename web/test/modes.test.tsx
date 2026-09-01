@@ -78,3 +78,21 @@ test("pages tab renders its empty state", async () => {
   fireEvent.click(screen.getByRole("button", { name: "pages" }));
   await waitFor(() => screen.getByText(/nothing to review/i));
 });
+
+test("browser chords (cmd/ctrl/alt held) are ignored, not recorded as verdicts", async () => {
+  render(<App />);
+  await waitFor(() => screen.getByText("docs.example.com"));
+  fireEvent.keyDown(window, { key: "k", metaKey: true });
+  // Give any (incorrect) state update a chance to land, then assert nothing moved.
+  await new Promise((r) => setTimeout(r, 0));
+  expect(screen.getByText("docs.example.com")).toBeTruthy();
+});
+
+test("keydown targeting the threshold input does not trigger a shortcut", async () => {
+  render(<App />);
+  await waitFor(() => screen.getByText("docs.example.com"));
+  const input = screen.getByRole("spinbutton") as HTMLInputElement;
+  fireEvent.keyDown(input, { key: "s" });
+  await new Promise((r) => setTimeout(r, 0));
+  expect(screen.getByText("docs.example.com")).toBeTruthy();
+});

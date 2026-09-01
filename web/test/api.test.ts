@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, test } from "vitest";
@@ -117,6 +117,77 @@ describe("POST /api/decisions", () => {
       );
       expect(res.status).toBe(400);
     }
+    expect(loadEffectiveDecisions(join(dataDir, "decisions.jsonl")).size).toBe(0);
+  });
+
+  test("strips extra keys from the persisted line", async () => {
+    const app = makeApp({ dataDir, token: TOKEN });
+    const res = await app.request(
+      req("/api/decisions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          decisions: [
+            {
+              item_id: domainItemId("example.org"),
+              mode: "domains",
+              verdict: "keep",
+              ts: "2026-08-31T01:00:00+00:00",
+              evil: "payload",
+            },
+          ],
+        }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    const raw = readFileSync(join(dataDir, "decisions.jsonl"), "utf8").trim();
+    const persisted = JSON.parse(raw);
+    expect(Object.keys(persisted).sort()).toEqual(
+      ["item_id", "mode", "payload", "reason", "ts", "verdict"].sort(),
+    );
+    expect(persisted.evil).toBeUndefined();
+  });
+
+  test("rejects a batch over 500 decisions without appending", async () => {
+    const app = makeApp({ dataDir, token: TOKEN });
+    const decisions = Array.from({ length: 501 }, (_, i) => ({
+      item_id: domainItemId(`extra-${i}.example`),
+      mode: "domains",
+      verdict: "keep",
+      ts: "2026-08-31T01:00:00+00:00",
+    }));
+    const res = await app.request(
+      req("/api/decisions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ decisions }),
+      }),
+    );
+    expect(res.status).toBe(400);
+    expect(loadEffectiveDecisions(join(dataDir, "decisions.jsonl")).size).toBe(0);
+  });
+
+  test("rejects a request body over 1MB without appending", async () => {
+    const app = makeApp({ dataDir, token: TOKEN });
+    const bulky = "x".repeat(1_100_000);
+    const res = await app.request(
+      req("/api/decisions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          decisions: [
+            {
+              item_id: domainItemId("example.org"),
+              mode: "domains",
+              verdict: "keep",
+              ts: "2026-08-31T01:00:00+00:00",
+              reason: bulky,
+            },
+          ],
+        }),
+      }),
+    );
+    expect(res.status).toBe(413);
     expect(loadEffectiveDecisions(join(dataDir, "decisions.jsonl")).size).toBe(0);
   });
 });
