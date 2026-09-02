@@ -86,3 +86,19 @@ test("typing in the editor does not trigger k/e/r shortcuts", async () => {
   fireEvent.keyDown(box, { key: "r" });
   expect(screen.queryByRole("button", { name: "hallucinated" })).toBeNull();
 });
+
+test("k while the edit panel is open does not discard the edit or record a verdict", async () => {
+  await openExamples();
+  fireEvent.keyDown(window, { key: "e" });
+  await screen.findByRole("textbox");
+  fireEvent.keyDown(window, { key: "k" });
+  await new Promise((r) => setTimeout(r, 0));
+  expect(posted.length).toBe(0);
+  expect(screen.getByRole("textbox")).toBeTruthy();
+});
+
+test("k with the panel closed keeps and advances on the examples tab", async () => {
+  await openExamples();
+  fireEvent.keyDown(window, { key: "k" });
+  await waitFor(() => screen.getByText(/all done|nothing to review/i));
+});

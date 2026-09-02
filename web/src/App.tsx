@@ -27,9 +27,13 @@ function ModeView({ mode }: { mode: Mode }) {
   const review = useReview(mode);
 
   useEffect(() => {
+    // examples mode owns all of its keys itself (it needs to no-op while its
+    // edit/reject panel is open, which App has no visibility into) — see
+    // ExamplesMode's own guardedKey listener.
+    if (mode === "examples") return;
     const onKey = guardedKey((key) => {
       if (key === "k") review.verdict("keep");
-      else if (key === "v" && mode !== "examples") review.verdict("veto");
+      else if (key === "v") review.verdict("veto");
       else if (key === "s") review.skip();
       else if (key === "u") review.undo();
     });
@@ -48,7 +52,7 @@ function ModeView({ mode }: { mode: Mode }) {
     };
   }, [review]);
 
-  const reasonTally = review.extra?.reason_tally as Record<string, number> | undefined;
+  const reasonTally = review.extra.reason_tally as Record<string, number> | undefined;
 
   return (
     <>

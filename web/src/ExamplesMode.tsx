@@ -14,16 +14,23 @@ export function ExamplesMode({ review }: { review: ReturnType<typeof useReview> 
     | undefined;
 
   useEffect(() => {
+    // examples mode owns k/e/r/s/u itself (App's shared handler no-ops for
+    // this mode) so it can suppress ALL of them while a panel is open —
+    // otherwise k/s/u would fire alongside e/r and silently discard an
+    // in-progress edit or reject.
     const onKey = guardedKey((key) => {
       if (!item || panel !== "none") return;
-      if (key === "e") {
+      if (key === "k") review.verdict("keep");
+      else if (key === "e") {
         setDraft(item.messages[item.messages.length - 1]?.content ?? "");
         setPanel("edit");
       } else if (key === "r") setPanel("reject");
+      else if (key === "s") review.skip();
+      else if (key === "u") review.undo();
     });
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [item, panel]);
+  }, [item, panel, review]);
 
   useEffect(() => setPanel("none"), [review.position]);
 
