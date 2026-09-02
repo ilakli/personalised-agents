@@ -87,3 +87,54 @@ export function pagesQueue(dataDir: string) {
   items.sort((a, b) => b.score - a.score || (a.url < b.url ? -1 : a.url > b.url ? 1 : 0));
   return { items, decided, total };
 }
+
+export interface ExampleItem {
+  item_id: string;
+  example_type: string;
+  messages: { role: string; content: string }[];
+  grounding_count: number;
+  flags: string[];
+}
+
+function inAuditSample(candidateId: string): boolean {
+  return parseInt(candidateId.slice(0, 8), 16) % 20 === 0;
+}
+
+export function examplesQueue(dataDir: string) {
+  const path = join(dataDir, "sft_candidates.jsonl");
+  if (!existsSync(path)) return { items: [], decided: 0, total: 0, reason_tally: {} };
+  const effective = loadEffectiveDecisions(decisionsPath(dataDir));
+
+  const reason_tally: Record<string, number> = {};
+  for (const decision of effective.values()) {
+    if (decision.mode === "examples" && decision.verdict === "reject" && decision.reason) {
+      const code = decision.reason.split(":")[0].trim();
+      reason_tally[code] = (reason_tally[code] ?? 0) + 1;
+    }
+  }
+
+  const flagged: ExampleItem[] = [];
+  const sampled: ExampleItem[] = [];
+  let decided = 0;
+  for (const line of readFileSync(path, "utf8").split("\n")) {
+    if (!line.trim()) continue;
+    const c = JSON.parse(line);
+    const decision = effective.get(c.candidate_id);
+    if (decision && decision.mode === "examples") {
+      decided += 1;
+      continue;
+    }
+    const item: ExampleItem = {
+      item_id: c.candidate_id, example_type: c.example_type,
+      messages: c.messages, grounding_count: c.grounding.length, flags: c.flags,
+    };
+    if (c.flags.length > 0) flagged.push(item);
+    else if (inAuditSample(c.candidate_id)) sampled.push(item);
+  }
+  flagged.sort(
+    (a, b) => b.flags.length - a.flags.length ||
+      (a.item_id < b.item_id ? -1 : a.item_id > b.item_id ? 1 : 0),
+  );
+  const items = [...flagged, ...sampled];
+  return { items, decided, total: items.length + decided, reason_tally };
+}

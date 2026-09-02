@@ -194,6 +194,6 @@ describe("POST /api/decisions", () => {
 
 test("unknown mode 404s; health is open to token holders", async () => {
   const app = makeApp({ dataDir, token: TOKEN });
-  expect((await app.request(req("/api/queue/examples"))).status).toBe(404);
+  expect((await app.request(req("/api/queue/bogus"))).status).toBe(404);
   expect((await app.request(req("/api/health"))).status).toBe(200);
 });

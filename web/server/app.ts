@@ -1,12 +1,16 @@
 import { Hono } from "hono";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { join } from "node:path";
-import { domainsQueue, pagesQueue } from "./queue";
+import { domainsQueue, examplesQueue, pagesQueue } from "./queue";
 import { hostGuard, tokenGuard } from "./security";
 import { appendDecision, type Decision } from "./store";
 
-const MODES = new Set(["domains", "pages"]);
-const VERDICTS = new Set(["keep", "veto", "undecided"]);
+const REVIEW_VERDICTS: Record<string, Set<string>> = {
+  domains: new Set(["keep", "veto", "undecided"]),
+  pages: new Set(["keep", "veto", "undecided"]),
+  examples: new Set(["keep", "edit", "reject", "undecided"]),
+};
+const REASON_CODES = new Set(["hallucinated", "generic", "wrong-tone", "bad-grounding", "other"]);
 const HEX64 = /^[0-9a-f]{64}$/;
 const MAX_BODY_BYTES = 1_000_000;
 const MAX_BATCH_SIZE = 500;
@@ -14,12 +18,28 @@ const MAX_BATCH_SIZE = 500;
 function validDecision(d: unknown): d is Decision {
   if (typeof d !== "object" || d === null) return false;
   const x = d as Record<string, unknown>;
-  return (
+  const basic =
     typeof x.item_id === "string" && HEX64.test(x.item_id) &&
-    typeof x.mode === "string" && MODES.has(x.mode) &&
-    typeof x.verdict === "string" && VERDICTS.has(x.verdict) &&
-    typeof x.ts === "string" && !Number.isNaN(Date.parse(x.ts))
-  );
+    typeof x.mode === "string" && x.mode in REVIEW_VERDICTS &&
+    typeof x.verdict === "string" && REVIEW_VERDICTS[x.mode].has(x.verdict) &&
+    typeof x.ts === "string" && !Number.isNaN(Date.parse(x.ts));
+  if (!basic) return false;
+  if (x.verdict === "edit") {
+    const messages = (x.payload as Record<string, unknown> | undefined)?.messages;
+    return (
+      Array.isArray(messages) && messages.length > 0 &&
+      messages.every(
+        (m) => typeof m === "object" && m !== null &&
+          typeof (m as Record<string, unknown>).role === "string" &&
+          typeof (m as Record<string, unknown>).content === "string",
+      )
+    );
+  }
+  if (x.verdict === "reject") {
+    if (typeof x.reason !== "string" || !x.reason.trim()) return false;
+    return REASON_CODES.has(x.reason.split(":")[0].trim());
+  }
+  return true;
 }
 
 export function makeApp(options: { dataDir: string; token: string; distDir?: string }): Hono {
@@ -34,6 +54,7 @@ export function makeApp(options: { dataDir: string; token: string; distDir?: str
     const mode = c.req.param("mode");
     if (mode === "domains") return c.json(domainsQueue(dataDir));
     if (mode === "pages") return c.json(pagesQueue(dataDir));
+    if (mode === "examples") return c.json(examplesQueue(dataDir));
     return c.text("unknown mode", 404);
   });
 
