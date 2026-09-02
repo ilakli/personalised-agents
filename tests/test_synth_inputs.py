@@ -25,8 +25,13 @@ def make_corpus(tmp_path, urls):
     for url in urls:
         write_page(page(url), corpus / "pages")
     (corpus / "profile.md").write_text("# Browsing profile\n", encoding="utf-8")
+    # Create trail with at least 2 pages (requirement for trail to survive scrubbing)
+    trail_pages = [{"url": url, "title": "T", "visited_at": f"t{i}"} for i, url in enumerate(urls[:2])]
+    if len(trail_pages) < 2 and len(urls) >= 2:
+        # If we somehow have fewer than 2 pages, pad with more
+        trail_pages = [{"url": url, "title": "T", "visited_at": f"t{i}"} for i, url in enumerate(urls[:2])]
     write_trails(
-        [Trail("chrome-0001", "chrome", "a", "b", ({"url": urls[0], "title": "T", "visited_at": "a"},))],
+        [Trail("chrome-0001", "chrome", "a", "b", tuple(trail_pages))],
         corpus / "trails.jsonl",
     )
     return corpus
@@ -48,9 +53,21 @@ def test_bundle_excludes_holdout_pages(tmp_path):
     assert len(train_ids) + len(bundle.holdout_ids) == 50
 
 
-def test_page_vetoes_are_excluded_from_everything(tmp_path):
+def test_page_vetoes_excluded_from_pages_and_trails(tmp_path):
     urls = [f"https://docs.example.com/{i}" for i in range(5)]
-    corpus = make_corpus(tmp_path, urls)
+    corpus = tmp_path / "corpus"
+    for url in urls:
+        write_page(page(url), corpus / "pages")
+    (corpus / "profile.md").write_text("# Browsing profile\n", encoding="utf-8")
+    # Trail with vetoed page and two clean pages
+    write_trails(
+        [Trail("chrome-0001", "chrome", "a", "b", (
+            {"url": urls[0], "title": "T", "visited_at": "a"},
+            {"url": urls[1], "title": "T", "visited_at": "b"},
+            {"url": urls[2], "title": "T", "visited_at": "c"},
+        ))],
+        corpus / "trails.jsonl",
+    )
     decisions = tmp_path / "decisions.jsonl"
     append_decision(decisions, Decision(
         item_id=page_item_id(urls[0]), mode="pages", verdict="veto",
@@ -59,13 +76,84 @@ def test_page_vetoes_are_excluded_from_everything(tmp_path):
     bundle = load_bundle(corpus, decisions, holdout_fraction=0)
     assert urls[0] not in {p.url for p in bundle.pages}
     assert len(bundle.pages) == 4
+    # Trail should still exist but with vetoed page removed
+    assert len(bundle.trails) == 1
+    assert len(bundle.trails[0]["pages"]) == 2
+    assert urls[0] not in {e["url"] for e in bundle.trails[0]["pages"]}
 
 
 def test_bundle_carries_profile_and_trails(tmp_path):
-    corpus = make_corpus(tmp_path, ["https://docs.example.com/a"])
+    corpus = make_corpus(tmp_path, ["https://docs.example.com/a", "https://docs.example.com/b"])
     bundle = load_bundle(corpus, tmp_path / "none.jsonl", holdout_fraction=0)
     assert bundle.profile.startswith("# Browsing profile")
     assert len(bundle.trails) == 1
+
+
+def test_trail_dropped_when_scrubbed_below_two_pages(tmp_path):
+    """Trail with only one non-vetoed page gets dropped."""
+    urls = [f"https://docs.example.com/{i}" for i in range(3)]
+    corpus = tmp_path / "corpus"
+    for url in urls:
+        write_page(page(url), corpus / "pages")
+    (corpus / "profile.md").write_text("# Browsing profile\n", encoding="utf-8")
+    # Trail with two vetoed pages and one clean page
+    write_trails(
+        [Trail("chrome-0001", "chrome", "a", "b", (
+            {"url": urls[0], "title": "T", "visited_at": "a"},
+            {"url": urls[1], "title": "T", "visited_at": "b"},
+            {"url": urls[2], "title": "T", "visited_at": "c"},
+        ))],
+        corpus / "trails.jsonl",
+    )
+    decisions = tmp_path / "decisions.jsonl"
+    append_decision(decisions, Decision(
+        item_id=page_item_id(urls[0]), mode="pages", verdict="veto",
+        ts="2026-09-01T00:00:00+00:00",
+    ))
+    append_decision(decisions, Decision(
+        item_id=page_item_id(urls[1]), mode="pages", verdict="veto",
+        ts="2026-09-01T00:00:00+00:00",
+    ))
+    bundle = load_bundle(corpus, decisions, holdout_fraction=0)
+    # Trail should be dropped since it has fewer than 2 pages after scrubbing
+    assert len(bundle.trails) == 0
+
+
+def test_trail_excludes_holdout_pages(tmp_path):
+    """Holdout pages are removed from trails."""
+    # Create 10 pages so we can reliably identify a holdout at fraction=0.5
+    urls = [f"https://docs.example.com/{i}" for i in range(10)]
+    corpus = tmp_path / "corpus"
+    for url in urls:
+        write_page(page(url), corpus / "pages")
+    (corpus / "profile.md").write_text("# Browsing profile\n", encoding="utf-8")
+
+    # Find which url will be in holdout at 0.5 fraction
+    from personalised_agents.synthesize.inputs import is_holdout, _page_id_from_url
+    holdout_url = None
+    for url in urls:
+        page_id = _page_id_from_url(url)
+        if is_holdout(page_id, 0.5):
+            holdout_url = url
+            break
+    assert holdout_url is not None, "Should find a holdout page at 0.5 fraction"
+
+    # Create trail with the holdout page and clean pages
+    clean_urls = [u for u in urls if u != holdout_url]
+    write_trails(
+        [Trail("chrome-0001", "chrome", "a", "b", (
+            {"url": holdout_url, "title": "T", "visited_at": "a"},
+            {"url": clean_urls[0], "title": "T", "visited_at": "b"},
+            {"url": clean_urls[1], "title": "T", "visited_at": "c"},
+        ))],
+        corpus / "trails.jsonl",
+    )
+
+    bundle = load_bundle(corpus, tmp_path / "decisions.jsonl", holdout_fraction=0.5)
+    # Trail should still exist but holdout page removed
+    assert len(bundle.trails) == 1
+    assert len(bundle.trails[0]["pages"]) == 2
+    assert holdout_url not in {e["url"] for e in bundle.trails[0]["pages"]}
 
 
 def test_write_holdout_and_read_trails(tmp_path):

@@ -1,9 +1,11 @@
 """What synthesis is allowed to see: corpus pages minus page-vetoes minus the
 held-out slice reserved for stage-5 evaluation. The holdout is a pure
-function of the page id, so re-runs reserve the same pages."""
+function of the page id, so re-runs reserve the same pages. Trails are scrubbed
+to exclude vetoed and held-out page entries."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,6 +17,11 @@ from personalised_agents.enrich.fetch import PageRecord, load_pages
 
 def page_item_id(url: str) -> str:
     return item_id({"type": "page", "url": url})
+
+
+def _page_id_from_url(url: str) -> str:
+    """Compute page_id from URL (matches PageRecord.page_id)."""
+    return hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]
 
 
 def read_trails(path: str | Path) -> list[dict]:
@@ -32,6 +39,13 @@ def is_holdout(page_id: str, fraction: float) -> bool:
 
 @dataclass(frozen=True)
 class CorpusBundle:
+    """Corpus bundle with scrubbed trails.
+
+    pages: tuple of train pages (vetoed and holdout pages excluded)
+    holdout_ids: tuple of page_ids reserved for stage-5 evaluation
+    profile: user's browsing profile
+    trails: browsing trails scrubbed to exclude vetoed and held-out page entries
+    """
     pages: tuple[PageRecord, ...]
     holdout_ids: tuple[str, ...]
     profile: str
@@ -47,10 +61,15 @@ def load_bundle(
     corpus_dir = Path(corpus_dir)
     decisions = load_effective_decisions(decisions_path)
 
+    # Build veto set for efficient lookup
+    veto_set = {
+        item_id for item_id, decision in decisions.items()
+        if decision.mode == "pages" and decision.verdict == "veto"
+    }
+
     pages = []
     for page in load_pages(corpus_dir / "pages"):
-        decision = decisions.get(page_item_id(page.url))
-        if decision is not None and decision.mode == "pages" and decision.verdict == "veto":
+        if page_item_id(page.url) in veto_set:
             continue
         pages.append(page)
 
@@ -58,13 +77,30 @@ def load_bundle(
     holdout_set = set(holdout)
     train = tuple(p for p in pages if p.page_id not in holdout_set)
 
+    # Scrub trails: remove vetoed and holdout page entries
+    raw_trails = read_trails(corpus_dir / "trails.jsonl")
+    scrubbed_trails = []
+    for trail in raw_trails:
+        if "pages" not in trail:
+            scrubbed_trails.append(trail)
+            continue
+        filtered_pages = [
+            entry for entry in trail["pages"]
+            if (page_item_id(entry["url"]) not in veto_set and
+                _page_id_from_url(entry["url"]) not in holdout_set)
+        ]
+        if len(filtered_pages) >= 2:
+            scrubbed_trail = trail.copy()
+            scrubbed_trail["pages"] = filtered_pages
+            scrubbed_trails.append(scrubbed_trail)
+
     profile_path = corpus_dir / "profile.md"
     profile = profile_path.read_text(encoding="utf-8") if profile_path.exists() else ""
     return CorpusBundle(
         pages=train,
         holdout_ids=holdout,
         profile=profile,
-        trails=tuple(read_trails(corpus_dir / "trails.jsonl")),
+        trails=tuple(scrubbed_trails),
     )
 
 
