@@ -69,8 +69,10 @@ def select(
             counts["edited"] += 1
             preferences.append({
                 "prompt": prompt, "chosen": edited[-1]["content"],
-                "rejected": original_last, "reason": decision.reason,
+                "rejected": original_last,
             })
+        else:
+            counts["needs_review"] += 1
 
     return ExportResult(tuple(dataset), tuple(preferences), counts)
 

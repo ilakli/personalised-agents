@@ -113,3 +113,10 @@ def test_export_cli_writes_together_format(tmp_path, capsys):
     payload = json.loads(line)
     assert list(payload.keys()) == ["messages"]
     assert payload["messages"][0]["role"] == "user"
+
+
+def test_unknown_verdict_is_accounted_as_needs_review():
+    c = cand()
+    result = select([c], as_map(decision(c, "maybe")), PAGES)
+    assert result.dataset == ()
+    assert result.counts["needs_review"] == 1
