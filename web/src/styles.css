@@ -12,3 +12,9 @@ body { margin: 0; }
 .keys { margin-top: 1.2rem; color: #888; font-size: 0.8rem; }
 .done { color: #2a7; font-size: 1.2rem; }
 kbd { border: 1px solid #bbb; border-radius: 3px; padding: 0 4px; background: #f0f0f0; }
+.bubble { padding: 0.5rem 0.8rem; margin: 0.4rem 0; border-left: 3px solid #ccc; white-space: pre-wrap; }
+.bubble.user { border-color: #46f; background: #f4f6ff; }
+.bubble.assistant { border-color: #2a7; background: #f2fbf6; }
+.flags { color: #b40; }
+.reasons button { margin-right: 0.4rem; }
+.tally { color: #666; font-size: 0.85rem; }

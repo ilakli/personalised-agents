@@ -11,6 +11,8 @@ interface Recorded {
   mode: string;
   verdict: string;
   ts: string;
+  payload?: object;
+  reason?: string;
 }
 
 const FLUSH_AT = 10;
@@ -21,6 +23,7 @@ export function useReview(mode: string) {
   const [decided, setDecided] = useState(0);
   const [total, setTotal] = useState(0);
   const [position, setPosition] = useState(0);
+  const [extra, setExtra] = useState<Record<string, unknown>>({});
   const [pendingList, setPendingList] = useState<Recorded[]>([]);
   // pendingRef is the single source of truth for the pending buffer: it is
   // always current, even from inside async callbacks. pendingList mirrors it
@@ -109,10 +112,12 @@ export function useReview(mode: string) {
     }
     getJson(`/api/queue/${mode}`)
       .then((queue) => {
-        setItems(queue.items);
-        setDecided(queue.decided);
-        setTotal(queue.total);
+        const { items, decided, total, ...rest } = queue;
+        setItems(items);
+        setDecided(decided);
+        setTotal(total);
         setPosition(0);
+        setExtra(rest);
       })
       .catch((err) => {
         console.error(`useReview: failed to load queue for mode "${mode}"`, err);
@@ -120,12 +125,19 @@ export function useReview(mode: string) {
   }, [mode, postBatch]);
 
   const record = useCallback(
-    (verdict: string) => {
+    (verdict: string, opts?: { payload?: object; reason?: string }) => {
       const item = items[position];
       if (!item) return;
       const next = [
         ...pendingRef.current,
-        { item_id: item.item_id, mode, verdict, ts: new Date().toISOString() },
+        {
+          item_id: item.item_id,
+          mode,
+          verdict,
+          ts: new Date().toISOString(),
+          ...(opts?.payload ? { payload: opts.payload } : {}),
+          ...(opts?.reason ? { reason: opts.reason } : {}),
+        },
       ];
       setPending(next);
       setPosition((p) => p + 1);
@@ -178,9 +190,10 @@ export function useReview(mode: string) {
     decided,
     total,
     position,
+    extra,
     pending: pendingList.length,
     current: items[position],
-    verdict: (v: "keep" | "veto") => record(v),
+    verdict: (v: string, opts?: { payload?: object; reason?: string }) => record(v, opts),
     bulkVerdict,
     skip,
     undo,
