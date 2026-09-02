@@ -59,7 +59,7 @@ def select(
             })
         elif decision.verdict == "edit":
             edited = [
-                {"role": m.get("role"), "content": m.get("content")}
+                {"role": m.get("role", ""), "content": m.get("content", "")}
                 for m in (decision.payload or {}).get("messages", [])
             ]
             hard, _ = validate_example(

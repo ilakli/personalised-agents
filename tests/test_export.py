@@ -131,6 +131,28 @@ def test_edit_payload_strips_extra_keys_before_export():
         assert set(message.keys()) == {"role", "content"}
 
 
+def test_edit_message_missing_content_bounces_instead_of_exporting_null():
+    c = cand()
+    edited = [
+        {"role": "user"},
+        {"role": "assistant", "content": LONG + " Edited by hand for accuracy."},
+    ]
+    result = select([c], as_map(decision(c, "edit", payload={"messages": edited})), PAGES)
+    assert result.dataset == ()
+    assert result.counts["bounced_edits"] == 1
+
+
+def test_edit_message_missing_role_bounces_instead_of_exporting_null():
+    c = cand()
+    edited = [
+        {"content": "what did I read about guides?"},
+        {"role": "assistant", "content": LONG + " Edited by hand for accuracy."},
+    ]
+    result = select([c], as_map(decision(c, "edit", payload={"messages": edited})), PAGES)
+    assert result.dataset == ()
+    assert result.counts["bounced_edits"] == 1
+
+
 def test_unknown_verdict_is_accounted_as_needs_review():
     c = cand()
     result = select([c], as_map(decision(c, "maybe")), PAGES)
