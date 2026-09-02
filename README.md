@@ -27,6 +27,8 @@ expected to be in the low tens of dollars.
 | extract | free (local) |
 | enrich | roughly single-digit dollars for 1,500 page summaries on Haiku at batch pricing |
 | curate | free (local) |
+| synthesize | a few dollars (Sonnet, batched) |
+| export | free (local) |
 
 ## Quick start
 
@@ -84,6 +86,27 @@ Only explicitly kept domains are fetched. Output lands in `data/corpus/`
 (page texts + summaries, interest clusters and trends in `profile.md`,
 session trails in `trails.jsonl`). Cost: roughly single-digit dollars for
 1,500 page summaries on Haiku at batch pricing.
+
+Stage 3 — synthesize training candidates (uses `claude-sonnet-5` via the
+Batches API; expect a few dollars for ~3,000 examples):
+
+    personalised-agents synthesize
+
+Every candidate is grounded in your corpus and checked by a validator —
+anything referencing pages you never visited is rejected outright. Doubtful
+candidates get flags; review them in the **examples** tab of
+`personalised-agents curate` (`k` keep · `e` edit · `r` reject-with-reason).
+About 10% generic instruction data (databricks-dolly-15k) is mixed in to
+protect general ability, and ~10% of your corpus is held out for evaluation
+and never used in training examples.
+
+Then produce the final artifacts:
+
+    personalised-agents export
+
+`data/sft_dataset.jsonl` is what the train stage will upload to Together AI —
+and nothing else is. `data/preferences.jsonl` (your edit/reject signals)
+stays local.
 
 ## License
 
