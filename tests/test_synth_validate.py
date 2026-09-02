@@ -69,3 +69,15 @@ def test_title_overlap_flag_for_recall_only():
 def test_short_answer_flag():
     _, flags = validate_example("recall", msgs("Streaming Architecture Guide."), ["aa"], PAGES)
     assert "short-answer" in flags
+
+
+def test_uppercase_scheme_foreign_url_is_hard():
+    text = LONG + " see HTTPS://elsewhere.example.net/page"
+    hard, _ = validate_example("recall", msgs(text), ["aa"], PAGES)
+    assert "foreign-url" in hard
+
+
+def test_uppercase_scheme_grounded_url_is_fine():
+    text = LONG + " see HTTPS://DOCS.EXAMPLE.COM/streaming-guide"
+    hard, _ = validate_example("recall", msgs(text), ["aa"], PAGES)
+    assert hard == []

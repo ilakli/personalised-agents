@@ -6,13 +6,28 @@ from __future__ import annotations
 
 import re
 from typing import Sequence
+from urllib.parse import urlsplit, urlunsplit
 
 from personalised_agents.enrich.fetch import PageRecord
 
 HARD = ("bad-shape", "unknown-grounding", "foreign-url", "no-grounding")
 SOFT = ("no-title-overlap", "short-answer")
 
-URL_PATTERN = re.compile(r"https?://[^\s)\"'<>]+")
+URL_PATTERN = re.compile(r"https?://[^\s)\"'<>]+", re.IGNORECASE)
+
+
+def _normalize_url(url: str) -> str:
+    """Normalize URL by lowercasing scheme and netloc (host), preserving path case."""
+    url_clean = url.rstrip(".,;").rstrip("/")
+    parts = urlsplit(url_clean)
+    normalized = urlunsplit((
+        parts.scheme.lower() if parts.scheme else "",
+        parts.netloc.lower() if parts.netloc else "",
+        parts.path,
+        parts.query,
+        parts.fragment,
+    ))
+    return normalized
 
 
 def _shape_ok(messages: Sequence[dict]) -> bool:
@@ -47,10 +62,10 @@ def validate_example(
     if hard:
         return hard, flags
 
-    grounded_urls = {pages_by_id[g].url.rstrip("/") for g in grounding}
+    grounded_urls = {_normalize_url(pages_by_id[g].url) for g in grounding}
     all_text = " ".join(str(m.get("content", "")) for m in messages)
     for raw_url in URL_PATTERN.findall(all_text):
-        if raw_url.rstrip(".,;").rstrip("/") not in grounded_urls:
+        if _normalize_url(raw_url) not in grounded_urls:
             hard.append("foreign-url")
             break
     if hard:
