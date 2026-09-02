@@ -81,12 +81,19 @@ export function makeApp(options: { dataDir: string; token: string; distDir?: str
     }
     const path = join(dataDir, "decisions.jsonl");
     for (const d of decisions) {
+      const payload = d.verdict === "edit"
+        ? {
+            messages: (d.payload as { messages: { role: string; content: string }[] }).messages.map(
+              (m) => ({ role: m.role, content: m.content }),
+            ),
+          }
+        : d.payload ?? null;
       appendDecision(path, {
         item_id: d.item_id,
         mode: d.mode,
         verdict: d.verdict,
         ts: d.ts,
-        payload: d.payload ?? null,
+        payload,
         reason: d.reason ?? null,
       });
     }

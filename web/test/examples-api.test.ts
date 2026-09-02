@@ -109,4 +109,27 @@ describe("examples decision validation", () => {
       (await post(app, { decisions: [{ ...base, mode: "domains", verdict: "edit", payload: { messages: [{ role: "user", content: "q" }] } }] })).status,
     ).toBe(400);
   });
+
+  test("edit payload messages are stripped to role/content, dropping extra keys", async () => {
+    const app = makeApp({ dataDir, token: TOKEN });
+    await post(app, {
+      decisions: [{
+        ...base, verdict: "edit",
+        payload: {
+          messages: [
+            { role: "user", content: "q", hidden: "smuggled", extra: 1 },
+            { role: "assistant", content: "a", secret: true },
+          ],
+          untouched: "also smuggled at the payload level",
+        },
+      }],
+    });
+    const stored = loadEffectiveDecisions(join(dataDir, "decisions.jsonl"));
+    const payload = stored.get(FLAGGED_ID)?.payload as { messages: Record<string, unknown>[] };
+    expect(Object.keys(payload)).toEqual(["messages"]);
+    expect(payload.messages).toEqual([
+      { role: "user", content: "q" },
+      { role: "assistant", content: "a" },
+    ]);
+  });
 });

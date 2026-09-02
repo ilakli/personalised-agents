@@ -58,7 +58,10 @@ def select(
                 "rejected": original_last, "reason": decision.reason,
             })
         elif decision.verdict == "edit":
-            edited = [dict(m) for m in (decision.payload or {}).get("messages", [])]
+            edited = [
+                {"role": m.get("role"), "content": m.get("content")}
+                for m in (decision.payload or {}).get("messages", [])
+            ]
             hard, _ = validate_example(
                 candidate.example_type, edited, candidate.grounding, pages_by_id
             )

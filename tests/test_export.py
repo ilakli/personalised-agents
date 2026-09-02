@@ -115,6 +115,22 @@ def test_export_cli_writes_together_format(tmp_path, capsys):
     assert payload["messages"][0]["role"] == "user"
 
 
+def test_edit_payload_strips_extra_keys_before_export():
+    c = cand()
+    edited = [
+        {"role": "user", "content": "what did I read about guides?", "hidden": "smuggled"},
+        {"role": "assistant", "content": LONG + " Edited by hand for accuracy.", "secret": True},
+    ]
+    result = select([c], as_map(decision(c, "edit", payload={"messages": edited})), PAGES)
+    [messages] = result.dataset
+    assert messages == (
+        {"role": "user", "content": "what did I read about guides?"},
+        {"role": "assistant", "content": LONG + " Edited by hand for accuracy."},
+    )
+    for message in messages:
+        assert set(message.keys()) == {"role", "content"}
+
+
 def test_unknown_verdict_is_accounted_as_needs_review():
     c = cand()
     result = select([c], as_map(decision(c, "maybe")), PAGES)
