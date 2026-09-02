@@ -42,9 +42,34 @@ class EnrichConfig:
 
 
 @dataclass(frozen=True)
+class SynthesizeConfig:
+    total_examples: int = 3000
+    mix_interest: float = 0.40
+    mix_recall: float = 0.25
+    mix_curation: float = 0.20
+    mix_absorption: float = 0.15
+    generic_fraction: float = 0.10
+    holdout_fraction: float = 0.10
+    synthesis_model: str = "claude-sonnet-5"
+    page_char_limit: int = 3000
+    seed: int = 7
+    generic_url: str = (
+        "https://huggingface.co/datasets/databricks/databricks-dolly-15k"
+        "/resolve/main/databricks-dolly-15k.jsonl"
+    )
+    generic_cache_path: str = "data/cache/dolly.jsonl"
+    candidates_path: str = "data/sft_candidates.jsonl"
+    rejects_path: str = "data/synth_rejects.jsonl"
+    holdout_path: str = "data/holdout.json"
+    dataset_path: str = "data/sft_dataset.jsonl"
+    preferences_path: str = "data/preferences.jsonl"
+
+
+@dataclass(frozen=True)
 class Config:
     extract: ExtractConfig = field(default_factory=ExtractConfig)
     enrich: EnrichConfig = field(default_factory=EnrichConfig)
+    synthesize: SynthesizeConfig = field(default_factory=SynthesizeConfig)
     raw: dict[str, Any] = field(default_factory=dict)
 
 
@@ -65,6 +90,10 @@ def _build_enrich(section: dict[str, Any]) -> EnrichConfig:
     return _build_section(EnrichConfig, section, ("blocklist_extra",))
 
 
+def _build_synthesize(section: dict[str, Any]) -> SynthesizeConfig:
+    return _build_section(SynthesizeConfig, section)
+
+
 def load_config(path: str | Path = "config.yaml") -> Config:
     path = Path(path)
     raw: dict[str, Any] = {}
@@ -73,6 +102,7 @@ def load_config(path: str | Path = "config.yaml") -> Config:
     return Config(
         extract=_build_extract(raw.get("extract") or {}),
         enrich=_build_enrich(raw.get("enrich") or {}),
+        synthesize=_build_synthesize(raw.get("synthesize") or {}),
         raw=raw,
     )
 
