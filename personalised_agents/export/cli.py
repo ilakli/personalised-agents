@@ -1,0 +1,63 @@
+"""The `export` subcommand: reviewed candidates -> sft_dataset.jsonl (what
+train uploads to Together) + preferences.jsonl (captured, never uploaded)."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+from personalised_agents.config import load_config
+from personalised_agents.curate.store import load_effective_decisions
+from personalised_agents.enrich.fetch import load_pages
+from personalised_agents.export.exporter import select, write_dataset, write_preferences
+from personalised_agents.synthesize.candidates import read_candidates
+
+
+def add_parser(subparsers: argparse._SubParsersAction) -> None:
+    parser = subparsers.add_parser(
+        "export", help="Apply review decisions; write the final training dataset"
+    )
+    parser.add_argument("--config", default="config.yaml")
+    parser.add_argument("--candidates", default=None)
+    parser.add_argument("--decisions", default="data/decisions.jsonl")
+    parser.add_argument("--corpus-dir", default="data/corpus")
+    parser.add_argument("--dataset", default=None)
+    parser.add_argument("--preferences", default=None)
+    parser.set_defaults(func=run)
+
+
+def run(args: argparse.Namespace) -> int:
+    synth = load_config(args.config).synthesize
+    candidates_path = Path(args.candidates or synth.candidates_path)
+    candidates = read_candidates(candidates_path)
+    if not candidates:
+        print(f"No candidates at {candidates_path}; run synthesize first.", file=sys.stderr)
+        return 1
+
+    pages_by_id = {
+        p.page_id: p for p in load_pages(Path(args.corpus_dir) / "pages")
+    }
+    decisions = load_effective_decisions(args.decisions)
+    result = select(candidates, decisions, pages_by_id)
+
+    dataset_path = Path(args.dataset or synth.dataset_path)
+    preferences_path = Path(args.preferences or synth.preferences_path)
+    n_data = write_dataset(result.dataset, dataset_path)
+    n_pref = write_preferences(result.preferences, preferences_path)
+
+    c = result.counts
+    print(
+        f"Dataset: {n_data} examples -> {dataset_path} "
+        f"(keeps {c['explicit_keep']}, edits {c['edited']}, auto {c['auto_accepted']})"
+    )
+    print(f"Preferences: {n_pref} -> {preferences_path} (local only; never uploaded)")
+    if c["bounced_edits"]:
+        print(f"{c['bounced_edits']} edited examples failed re-validation and were excluded.", file=sys.stderr)
+    if c["needs_review"]:
+        print(
+            f"{c['needs_review']} flagged candidates are still unreviewed — "
+            "they were EXCLUDED. Review them: personalised-agents curate",
+            file=sys.stderr,
+        )
+    return 0
