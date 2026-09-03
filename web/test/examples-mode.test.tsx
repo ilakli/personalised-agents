@@ -102,3 +102,32 @@ test("k with the panel closed keeps and advances on the examples tab", async () 
   fireEvent.keyDown(window, { key: "k" });
   await waitFor(() => screen.getByText(/all done|nothing to review/i));
 });
+
+test("reject with a note posts 'code: note'; without a note posts the bare code", async () => {
+  await openExamples();
+  fireEvent.keyDown(window, { key: "r" });
+  const note = await screen.findByPlaceholderText(/note/i);
+  fireEvent.change(note, { target: { value: "too bland" } });
+  fireEvent.click(screen.getByRole("button", { name: "generic" }));
+  await waitFor(() => expect(posted.length).toBe(1));
+  expect(posted[0].decisions[0].reason).toBe("generic: too bland");
+});
+
+test("reject without typing a note posts the bare code", async () => {
+  await openExamples();
+  fireEvent.keyDown(window, { key: "r" });
+  await screen.findByPlaceholderText(/note/i);
+  fireEvent.click(screen.getByRole("button", { name: "other" }));
+  await waitFor(() => expect(posted.length).toBe(1));
+  expect(posted[0].decisions[0].reason).toBe("other");
+});
+
+test("typing 'k' in the reject note does not record a keep verdict", async () => {
+  await openExamples();
+  fireEvent.keyDown(window, { key: "r" });
+  const note = await screen.findByPlaceholderText(/note/i);
+  fireEvent.keyDown(note, { key: "k" });
+  await new Promise((r) => setTimeout(r, 0));
+  expect(posted.length).toBe(0);
+  expect(screen.getByPlaceholderText(/note/i)).toBeTruthy();
+});

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, test } from "vitest";
-import { domainsQueue, pagesQueue } from "../server/queue";
+import { domainsQueue, examplesQueue, pagesQueue } from "../server/queue";
 import { appendDecision, domainItemId } from "../server/store";
 
 let dataDir: string;
@@ -83,6 +83,51 @@ describe("pagesQueue content-less pages (M8)", () => {
     const { items, total } = pagesQueue(dataDir);
     expect(items.map((i) => i.title)).toEqual(["ok-no-summary"]);
     expect(total).toBe(1);
+  });
+});
+
+describe("examplesQueue reason_tally (M5)", () => {
+  function writeCandidate(id: string) {
+    writeFileSync(
+      join(dataDir, "sft_candidates.jsonl"),
+      JSON.stringify({
+        candidate_id: id,
+        example_type: "recall",
+        messages: [
+          { role: "user", content: "q" },
+          { role: "assistant", content: "a" },
+        ],
+        grounding: ["aa"],
+        flags: [],
+      }) + "\n",
+    );
+  }
+
+  test("a reject decision for an id absent from sft_candidates.jsonl is not tallied", () => {
+    writeCandidate("1".repeat(64));
+    appendDecision(join(dataDir, "decisions.jsonl"), {
+      item_id: "2".repeat(64),
+      mode: "examples",
+      verdict: "reject",
+      ts: "2026-08-31T00:00:00+00:00",
+      reason: "generic: stale candidate",
+    });
+    const { reason_tally } = examplesQueue(dataDir);
+    expect(reason_tally).toEqual({});
+  });
+
+  test("a reject decision for an id present in the candidates file is still tallied", () => {
+    const id = "1".repeat(64);
+    writeCandidate(id);
+    appendDecision(join(dataDir, "decisions.jsonl"), {
+      item_id: id,
+      mode: "examples",
+      verdict: "reject",
+      ts: "2026-08-31T00:00:00+00:00",
+      reason: "generic: too bland",
+    });
+    const { reason_tally } = examplesQueue(dataDir);
+    expect(reason_tally).toEqual({ generic: 1 });
   });
 });
 

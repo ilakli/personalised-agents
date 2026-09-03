@@ -105,20 +105,17 @@ export function examplesQueue(dataDir: string) {
   if (!existsSync(path)) return { items: [], decided: 0, total: 0, reason_tally: {} };
   const effective = loadEffectiveDecisions(decisionsPath(dataDir));
 
-  const reason_tally: Record<string, number> = {};
-  for (const decision of effective.values()) {
-    if (decision.mode === "examples" && decision.verdict === "reject" && decision.reason) {
-      const code = decision.reason.split(":")[0].trim();
-      reason_tally[code] = (reason_tally[code] ?? 0) + 1;
-    }
-  }
-
+  // Tally only rejects whose candidate is still in the current file — a
+  // decision for an id a since-regenerated candidates file no longer
+  // contains must not inflate the tally.
+  const candidateIds = new Set<string>();
   const flagged: ExampleItem[] = [];
   const sampled: ExampleItem[] = [];
   let decided = 0;
   for (const line of readFileSync(path, "utf8").split("\n")) {
     if (!line.trim()) continue;
     const c = JSON.parse(line);
+    candidateIds.add(c.candidate_id);
     const decision = effective.get(c.candidate_id);
     if (decision && decision.mode === "examples") {
       decided += 1;
@@ -130,6 +127,17 @@ export function examplesQueue(dataDir: string) {
     };
     if (c.flags.length > 0) flagged.push(item);
     else if (inAuditSample(c.candidate_id)) sampled.push(item);
+  }
+
+  const reason_tally: Record<string, number> = {};
+  for (const [itemId, decision] of effective) {
+    if (
+      decision.mode === "examples" && decision.verdict === "reject" &&
+      decision.reason && candidateIds.has(itemId)
+    ) {
+      const code = decision.reason.split(":")[0].trim();
+      reason_tally[code] = (reason_tally[code] ?? 0) + 1;
+    }
   }
   flagged.sort(
     (a, b) => b.flags.length - a.flags.length ||

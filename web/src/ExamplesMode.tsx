@@ -9,6 +9,7 @@ interface Message { role: string; content: string }
 export function ExamplesMode({ review }: { review: ReturnType<typeof useReview> }) {
   const [panel, setPanel] = useState<"none" | "edit" | "reject">("none");
   const [draft, setDraft] = useState("");
+  const [note, setNote] = useState("");
   const item = review.current as unknown as
     | { example_type: string; messages: Message[]; grounding_count: number; flags: string[] }
     | undefined;
@@ -32,7 +33,10 @@ export function ExamplesMode({ review }: { review: ReturnType<typeof useReview> 
     return () => window.removeEventListener("keydown", onKey);
   }, [item, panel, review]);
 
-  useEffect(() => setPanel("none"), [review.position]);
+  useEffect(() => {
+    setPanel("none");
+    setNote("");
+  }, [review.position]);
 
   if (!item) {
     return review.total === 0 ? (
@@ -70,14 +74,34 @@ export function ExamplesMode({ review }: { review: ReturnType<typeof useReview> 
         </div>
       )}
       {panel === "reject" && (
-        <p className="reasons">
-          {REASONS.map((code) => (
-            <button key={code} onClick={() => { review.verdict("reject", { reason: code }); review.flush(); setPanel("none"); }}>
-              {code}
-            </button>
-          ))}
-          <button onClick={() => setPanel("none")}>cancel</button>
-        </p>
+        <div>
+          <p>
+            <input
+              type="text"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="note (optional)"
+              style={{ width: "100%" }}
+            />
+          </p>
+          <p className="reasons">
+            {REASONS.map((code) => (
+              <button
+                key={code}
+                onClick={() => {
+                  const reason = note.trim() ? `${code}: ${note.trim()}` : code;
+                  review.verdict("reject", { reason });
+                  review.flush();
+                  setPanel("none");
+                  setNote("");
+                }}
+              >
+                {code}
+              </button>
+            ))}
+            <button onClick={() => { setPanel("none"); setNote(""); }}>cancel</button>
+          </p>
+        </div>
       )}
       <p className="keys">
         <kbd>k</kbd> keep · <kbd>e</kbd> edit · <kbd>r</kbd> reject · <kbd>s</kbd> skip · <kbd>u</kbd> undo
