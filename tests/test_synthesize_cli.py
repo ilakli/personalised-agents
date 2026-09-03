@@ -66,7 +66,10 @@ def corpus(tmp_path, monkeypatch):
 def args(tmp_path, corpus_dir, extra=()):
     config = tmp_path / "config.yaml"
     if not config.exists():
-        config.write_text("synthesize:\n  total_examples: 20\n  holdout_fraction: 0.1\n")
+        config.write_text(
+            "synthesize:\n  total_examples: 20\n  holdout_fraction: 0.1\n"
+            f"  generic_cache_path: {tmp_path / 'dolly-cache.jsonl'}\n"
+        )
     return [
         "synthesize", "--config", str(config),
         "--corpus-dir", str(corpus_dir),
