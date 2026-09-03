@@ -104,6 +104,23 @@ def load_bundle(
     )
 
 
+def vetoed_page_ids(corpus_dir: str | Path, decisions_path: str | Path) -> set[str]:
+    """Page ids (PageRecord.page_id) excluded from a bundle by an explicit
+    page veto — for callers that need the veto set without a full bundle,
+    e.g. to re-check pre-synthesized candidates at export time."""
+    corpus_dir = Path(corpus_dir)
+    decisions = load_effective_decisions(decisions_path)
+    veto_set = {
+        item_id for item_id, decision in decisions.items()
+        if decision.mode == "pages" and decision.verdict == "veto"
+    }
+    return {
+        page.page_id
+        for page in load_pages(corpus_dir / "pages")
+        if page_item_id(page.url) in veto_set
+    }
+
+
 def write_holdout(holdout_ids: Sequence[str], path: str | Path) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)

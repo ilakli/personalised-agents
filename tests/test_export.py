@@ -158,3 +158,109 @@ def test_unknown_verdict_is_accounted_as_needs_review():
     result = select([c], as_map(decision(c, "maybe")), PAGES)
     assert result.dataset == ()
     assert result.counts["needs_review"] == 1
+
+
+def test_candidate_grounded_on_vetoed_page_is_excluded_and_counted():
+    kept = cand()
+    result = select(
+        [kept], as_map(decision(kept, "keep")), PAGES,
+        vetoed_page_ids={PAGE.page_id},
+    )
+    assert result.dataset == ()
+    assert result.counts["veto_dropped"] == 1
+    assert result.counts["explicit_keep"] == 0
+
+
+def test_veto_dropped_defaults_to_zero_and_does_not_affect_normal_export():
+    kept = cand()
+    result = select([kept], as_map(decision(kept, "keep")), PAGES)
+    assert result.counts["veto_dropped"] == 0
+    assert len(result.dataset) == 1
+
+
+def test_export_cli_drops_candidates_grounded_on_vetoed_pages(tmp_path, capsys):
+    from personalised_agents.synthesize.candidates import write_candidates
+    from personalised_agents.synthesize.inputs import page_item_id
+
+    corpus = tmp_path / "corpus"
+    write_page(PAGE, corpus / "pages")
+    c = cand()
+    write_candidates([c], tmp_path / "cands.jsonl")
+    decisions = tmp_path / "decisions.jsonl"
+    append_decision(decisions, decision(c, "keep"))
+    append_decision(decisions, Decision(
+        item_id=page_item_id(PAGE.url), mode="pages", verdict="veto",
+        ts="2026-09-01T00:00:00+00:00",
+    ))
+    config = tmp_path / "config.yaml"
+    config.write_text("synthesize: {holdout_fraction: 0}\n")
+
+    code = main([
+        "export", "--config", str(config),
+        "--candidates", str(tmp_path / "cands.jsonl"),
+        "--decisions", str(decisions),
+        "--corpus-dir", str(corpus),
+        "--dataset", str(tmp_path / "sft_dataset.jsonl"),
+        "--preferences", str(tmp_path / "preferences.jsonl"),
+    ])
+    assert code == 0
+    assert (tmp_path / "sft_dataset.jsonl").read_text() == ""
+    err = capsys.readouterr().err
+    assert "1 candidates grounded on vetoed pages were excluded" in err
+
+
+def test_export_cli_edit_bounces_when_its_own_grounding_page_is_now_holdout(tmp_path, capsys):
+    # pages_by_id must come from the veto/holdout-scrubbed bundle, not a raw
+    # load_pages: if the candidate's own grounding page now falls in the
+    # holdout slice (e.g. holdout_fraction changed since synthesize), an
+    # edit against it must re-validate as unknown-grounding and bounce
+    # rather than silently exporting held-out content. holdout_fraction=1.0
+    # deterministically holds out every page (is_holdout mods by 1).
+    from personalised_agents.synthesize.candidates import write_candidates
+    from personalised_agents.synthesize.inputs import is_holdout
+
+    corpus = tmp_path / "corpus"
+    write_page(PAGE, corpus / "pages")
+    fraction = 1.0
+    assert is_holdout(PAGE.page_id, fraction)
+
+    c = cand()
+    write_candidates([c], tmp_path / "cands.jsonl")
+    edited = msgs(LONG + " Edited by hand for accuracy.")
+    decisions = tmp_path / "decisions.jsonl"
+    append_decision(decisions, decision(c, "edit", payload={"messages": edited}))
+    config = tmp_path / "config.yaml"
+    config.write_text(f"synthesize: {{holdout_fraction: {fraction}}}\n")
+
+    code = main([
+        "export", "--config", str(config),
+        "--candidates", str(tmp_path / "cands.jsonl"),
+        "--decisions", str(decisions),
+        "--corpus-dir", str(corpus),
+        "--dataset", str(tmp_path / "sft_dataset.jsonl"),
+        "--preferences", str(tmp_path / "preferences.jsonl"),
+    ])
+    assert code == 0
+    assert (tmp_path / "sft_dataset.jsonl").read_text() == ""
+    err = capsys.readouterr().err
+    assert "1 edited examples failed re-validation" in err
+
+
+def test_edit_referencing_a_page_absent_from_pages_by_id_bounces():
+    # Simulates export/cli.py now building pages_by_id from the veto/holdout
+    # scrubbed bundle: a page the candidate isn't grounded on, but that the
+    # edited text references by URL, must not be resolvable.
+    c = cand()
+    holdout_page = page("https://docs.example.com/holdout")
+    edited = [
+        {"role": "user", "content": "what did I read about guides?"},
+        {
+            "role": "assistant",
+            "content": f"See {holdout_page.url} for the guide. " * 5,
+        },
+    ]
+    # pages_by_id here does NOT include holdout_page, mirroring a
+    # veto/holdout-scrubbed bundle.
+    result = select([c], as_map(decision(c, "edit", payload={"messages": edited})), PAGES)
+    assert result.dataset == ()
+    assert result.counts["bounced_edits"] == 1

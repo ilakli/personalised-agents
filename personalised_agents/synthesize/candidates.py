@@ -41,11 +41,17 @@ def make_candidate(
     grounding: Sequence[str],
     flags: Sequence[str],
 ) -> Candidate:
+    # Rebuild to exactly role/content before identity hashing: extra keys a
+    # model reply carries never reach sft_dataset.jsonl, so identity must not
+    # depend on them either (matches the exporter's edit-payload stripping).
+    clean = tuple(
+        {"role": m.get("role", ""), "content": m.get("content", "")} for m in messages
+    )
     ordered = tuple(sorted(grounding))
     return Candidate(
-        candidate_id=item_id(identity_payload(example_type, messages, ordered)),
+        candidate_id=item_id(identity_payload(example_type, clean, ordered)),
         example_type=example_type,
-        messages=tuple(dict(m) for m in messages),
+        messages=clean,
         grounding=ordered,
         flags=tuple(flags),
         auto_accept=not flags,

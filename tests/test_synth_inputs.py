@@ -8,6 +8,7 @@ from personalised_agents.synthesize.inputs import (
     load_bundle,
     page_item_id,
     read_trails,
+    vetoed_page_ids,
     write_holdout,
 )
 
@@ -154,6 +155,30 @@ def test_trail_excludes_holdout_pages(tmp_path):
     assert len(bundle.trails) == 1
     assert len(bundle.trails[0]["pages"]) == 2
     assert holdout_url not in {e["url"] for e in bundle.trails[0]["pages"]}
+
+
+def test_vetoed_page_ids_returns_only_vetoed_pages(tmp_path):
+    urls = [f"https://docs.example.com/{i}" for i in range(3)]
+    corpus = tmp_path / "corpus"
+    for url in urls:
+        write_page(page(url), corpus / "pages")
+    decisions = tmp_path / "decisions.jsonl"
+    vetoed = page(urls[0])
+    append_decision(decisions, Decision(
+        item_id=page_item_id(urls[0]), mode="pages", verdict="veto",
+        ts="2026-09-01T00:00:00+00:00",
+    ))
+    result = vetoed_page_ids(corpus, decisions)
+    assert result == {vetoed.page_id}
+
+
+def test_vetoed_page_ids_empty_when_no_vetoes(tmp_path):
+    urls = [f"https://docs.example.com/{i}" for i in range(2)]
+    corpus = tmp_path / "corpus"
+    for url in urls:
+        write_page(page(url), corpus / "pages")
+    result = vetoed_page_ids(corpus, tmp_path / "absent.jsonl")
+    assert result == set()
 
 
 def test_write_holdout_and_read_trails(tmp_path):

@@ -35,6 +35,18 @@ def test_auto_accept_iff_unflagged():
     assert not make_candidate("recall", MESSAGES, ["aa"], ["short-answer"]).auto_accept
 
 
+def test_make_candidate_strips_extra_keys_before_hashing():
+    dirty = [
+        {"role": "user", "content": MESSAGES[0]["content"], "hidden": "smuggled"},
+        {"role": "assistant", "content": MESSAGES[1]["content"], "logprobs": [1, 2]},
+    ]
+    dirty_candidate = make_candidate("recall", dirty, ["aa"], [])
+    clean_candidate = make_candidate("recall", MESSAGES, ["aa"], [])
+    for message in dirty_candidate.messages:
+        assert set(message.keys()) == {"role", "content"}
+    assert dirty_candidate.candidate_id == clean_candidate.candidate_id
+
+
 def test_jsonl_roundtrip(tmp_path):
     candidates = [
         make_candidate("recall", MESSAGES, ["aa"], []),

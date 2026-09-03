@@ -5,7 +5,7 @@ edit can hallucinate as easily as a model can."""
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Sequence
+from typing import Iterable, Sequence
 
 import json
 from pathlib import Path
@@ -27,15 +27,22 @@ def select(
     candidates: Sequence[Candidate],
     decisions: dict[str, Decision],
     pages_by_id: dict[str, PageRecord],
+    *,
+    vetoed_page_ids: Iterable[str] = (),
 ) -> ExportResult:
     dataset: list[tuple[dict, ...]] = []
     preferences: list[dict] = []
     counts = {
         "explicit_keep": 0, "edited": 0, "auto_accepted": 0,
-        "rejected": 0, "bounced_edits": 0, "needs_review": 0,
+        "rejected": 0, "bounced_edits": 0, "needs_review": 0, "veto_dropped": 0,
     }
+    veto_set = set(vetoed_page_ids)
 
     for candidate in candidates:
+        if veto_set and set(candidate.grounding) & veto_set:
+            counts["veto_dropped"] += 1
+            continue
+
         decision = decisions.get(candidate.candidate_id)
         if decision is None or decision.mode != "examples":
             if candidate.auto_accept:

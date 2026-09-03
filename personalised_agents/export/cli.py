@@ -9,9 +9,9 @@ from pathlib import Path
 
 from personalised_agents.config import load_config
 from personalised_agents.curate.store import load_effective_decisions
-from personalised_agents.enrich.fetch import load_pages
 from personalised_agents.export.exporter import select, write_dataset, write_preferences
 from personalised_agents.synthesize.candidates import read_candidates
+from personalised_agents.synthesize.inputs import load_bundle, vetoed_page_ids
 
 
 def add_parser(subparsers: argparse._SubParsersAction) -> None:
@@ -35,11 +35,13 @@ def run(args: argparse.Namespace) -> int:
         print(f"No candidates at {candidates_path}; run synthesize first.", file=sys.stderr)
         return 1
 
-    pages_by_id = {
-        p.page_id: p for p in load_pages(Path(args.corpus_dir) / "pages")
-    }
+    bundle = load_bundle(
+        args.corpus_dir, args.decisions, holdout_fraction=synth.holdout_fraction
+    )
+    pages_by_id = {p.page_id: p for p in bundle.pages}
+    veto_ids = vetoed_page_ids(args.corpus_dir, args.decisions)
     decisions = load_effective_decisions(args.decisions)
-    result = select(candidates, decisions, pages_by_id)
+    result = select(candidates, decisions, pages_by_id, vetoed_page_ids=veto_ids)
 
     dataset_path = Path(args.dataset or synth.dataset_path)
     preferences_path = Path(args.preferences or synth.preferences_path)
@@ -52,6 +54,8 @@ def run(args: argparse.Namespace) -> int:
         f"(keeps {c['explicit_keep']}, edits {c['edited']}, auto {c['auto_accepted']})"
     )
     print(f"Preferences: {n_pref} -> {preferences_path} (local only; never uploaded)")
+    if c["veto_dropped"]:
+        print(f"{c['veto_dropped']} candidates grounded on vetoed pages were excluded.", file=sys.stderr)
     if c["bounced_edits"]:
         print(f"{c['bounced_edits']} edited examples failed re-validation and were excluded.", file=sys.stderr)
     if c["needs_review"]:
