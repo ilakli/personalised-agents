@@ -114,7 +114,7 @@ def build_requests(
                     "custom_id": custom_id,
                     "params": {
                         "model": model,
-                        "max_tokens": 1024,
+                        "max_tokens": 2048,
                         "messages": [
                             {
                                 "role": "user",
