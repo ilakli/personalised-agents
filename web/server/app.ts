@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { join } from "node:path";
-import { domainsQueue, examplesQueue, pagesQueue } from "./queue";
+import { domainsQueue, examplesQueue, intentQueue, pagesQueue } from "./queue";
 import { hostGuard, tokenGuard } from "./security";
 import { appendDecision, type Decision } from "./store";
 
@@ -9,6 +9,7 @@ const REVIEW_VERDICTS: Record<string, Set<string>> = {
   domains: new Set(["keep", "veto", "undecided"]),
   pages: new Set(["keep", "veto", "undecided"]),
   examples: new Set(["keep", "edit", "reject", "undecided"]),
+  intent: new Set(["keep", "edit", "reject", "undecided"]),
 };
 const REASON_CODES = new Set(["hallucinated", "generic", "wrong-tone", "bad-grounding", "other"]);
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -25,7 +26,11 @@ function validDecision(d: unknown): d is Decision {
     typeof x.ts === "string" && !Number.isNaN(Date.parse(x.ts));
   if (!basic) return false;
   if (x.verdict === "edit") {
-    const messages = (x.payload as Record<string, unknown> | undefined)?.messages;
+    const payload = x.payload as Record<string, unknown> | undefined;
+    if (x.mode === "intent") {
+      return typeof payload?.narrative === "string" && payload.narrative.trim().length > 0;
+    }
+    const messages = payload?.messages;
     return (
       Array.isArray(messages) && messages.length > 0 &&
       messages.every(
@@ -36,6 +41,7 @@ function validDecision(d: unknown): d is Decision {
     );
   }
   if (x.verdict === "reject") {
+    if (x.mode === "intent") return x.reason === undefined || x.reason === null || typeof x.reason === "string";
     if (typeof x.reason !== "string" || !x.reason.trim()) return false;
     return REASON_CODES.has(x.reason.split(":")[0].trim());
   }
@@ -55,6 +61,7 @@ export function makeApp(options: { dataDir: string; token: string; distDir?: str
     if (mode === "domains") return c.json(domainsQueue(dataDir));
     if (mode === "pages") return c.json(pagesQueue(dataDir));
     if (mode === "examples") return c.json(examplesQueue(dataDir));
+    if (mode === "intent") return c.json(intentQueue(dataDir));
     return c.text("unknown mode", 404);
   });
 
@@ -82,11 +89,13 @@ export function makeApp(options: { dataDir: string; token: string; distDir?: str
     const path = join(dataDir, "decisions.jsonl");
     for (const d of decisions) {
       const payload = d.verdict === "edit"
-        ? {
-            messages: (d.payload as { messages: { role: string; content: string }[] }).messages.map(
-              (m) => ({ role: m.role, content: m.content }),
-            ),
-          }
+        ? d.mode === "intent"
+          ? { narrative: (d.payload as { narrative: string }).narrative }
+          : {
+              messages: (d.payload as { messages: { role: string; content: string }[] }).messages.map(
+                (m) => ({ role: m.role, content: m.content }),
+              ),
+            }
         : d.payload ?? null;
       appendDecision(path, {
         item_id: d.item_id,

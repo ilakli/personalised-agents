@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, test } from "vitest";
-import { domainsQueue, examplesQueue, pagesQueue } from "../server/queue";
+import { domainsQueue, examplesQueue, intentQueue, pagesQueue } from "../server/queue";
 import { appendDecision, domainItemId } from "../server/store";
 
 let dataDir: string;
@@ -143,5 +143,45 @@ describe("malformed candidate_domains.json (M12)", () => {
     writePage("orphan");
     expect(() => pagesQueue(dataDir)).not.toThrow();
     expect(pagesQueue(dataDir)).toEqual({ items: [], decided: 0, total: 0 });
+  });
+});
+
+describe("intentQueue", () => {
+  function writeIntent(records: object[]) {
+    mkdirSync(join(dataDir, "corpus"), { recursive: true });
+    writeFileSync(
+      join(dataDir, "corpus", "intent.jsonl"),
+      records.map((r) => JSON.stringify(r)).join("\n") + "\n",
+    );
+  }
+  const rec = (id: string, kind = "cluster", cluster_id: number | null = 0) => ({
+    intent_id: id, kind, cluster_id, label: "Guides", active: true, since: "2026-06",
+    stage: "exploring", narrative: "You keep reading guides [repeat visits].",
+    evidence_tags: ["repeat visits"],
+  });
+
+  test("missing file yields an empty queue", () => {
+    expect(intentQueue(dataDir)).toEqual({ items: [], decided: 0, total: 0 });
+  });
+
+  test("records become items in file order; intent decisions count as decided", () => {
+    writeIntent([rec("1".repeat(64)), rec("2".repeat(64), "global", null)]);
+    appendDecision(join(dataDir, "decisions.jsonl"), {
+      item_id: "1".repeat(64), mode: "intent", verdict: "keep", ts: "2026-09-01T00:00:00+00:00",
+    });
+    const queue = intentQueue(dataDir);
+    expect(queue.items.map((i) => i.item_id)).toEqual(["2".repeat(64)]);
+    expect(queue.items[0].kind).toBe("global");
+    expect(queue.items[0].evidence_tags).toEqual(["repeat visits"]);
+    expect(queue.decided).toBe(1);
+    expect(queue.total).toBe(2);
+  });
+
+  test("a decision in another mode does not decide an intent record", () => {
+    writeIntent([rec("1".repeat(64))]);
+    appendDecision(join(dataDir, "decisions.jsonl"), {
+      item_id: "1".repeat(64), mode: "examples", verdict: "keep", ts: "2026-09-01T00:00:00+00:00",
+    });
+    expect(intentQueue(dataDir).items.length).toBe(1);
   });
 });

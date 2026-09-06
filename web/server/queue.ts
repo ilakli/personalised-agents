@@ -146,3 +146,40 @@ export function examplesQueue(dataDir: string) {
   const items = [...flagged, ...sampled];
   return { items, decided, total: items.length + decided, reason_tally };
 }
+
+export interface IntentItem {
+  item_id: string;
+  kind: string;
+  cluster_id: number | null;
+  label: string;
+  active: boolean;
+  since: string;
+  stage: string;
+  narrative: string;
+  evidence_tags: string[];
+}
+
+export function intentQueue(dataDir: string) {
+  const path = join(dataDir, "corpus", "intent.jsonl");
+  if (!existsSync(path)) return { items: [] as IntentItem[], decided: 0, total: 0 };
+  const effective = loadEffectiveDecisions(decisionsPath(dataDir));
+  const items: IntentItem[] = [];
+  let decided = 0;
+  let total = 0;
+  for (const line of readFileSync(path, "utf8").split("\n")) {
+    if (!line.trim()) continue;
+    const r = JSON.parse(line);
+    total += 1;
+    const decision = effective.get(r.intent_id);
+    if (decision && decision.mode === "intent") {
+      decided += 1;
+      continue;
+    }
+    items.push({
+      item_id: r.intent_id, kind: r.kind, cluster_id: r.cluster_id ?? null, label: r.label ?? "",
+      active: Boolean(r.active), since: r.since ?? "", stage: r.stage ?? "",
+      narrative: r.narrative ?? "", evidence_tags: Array.isArray(r.evidence_tags) ? r.evidence_tags : [],
+    });
+  }
+  return { items, decided, total };
+}
