@@ -61,7 +61,7 @@ def run(args: argparse.Namespace) -> int:
     write_holdout(bundle.holdout_ids, holdout_path)
 
     counts = mix_counts(synth.total_examples, synth)
-    requests, grounding_map = build_requests(
+    requests, grounding_map, _ = build_requests(
         bundle, counts,
         model=synth.synthesis_model, page_char_limit=synth.page_char_limit, seed=synth.seed,
     )

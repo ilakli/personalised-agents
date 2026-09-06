@@ -85,12 +85,12 @@ def test_writes_candidates_holdout_and_rejects(tmp_path, corpus, capsys):
     code = main(args(tmp_path, corpus))
     assert code == 0
     candidates = read_candidates(tmp_path / "sft_candidates.jsonl")
-    # 20 examples requested (8 interest, 5 recall, 4 curation, 3 absorption),
-    # 1 junk reject (recall-00000), 1 flagged (absorption-00000, short),
-    # +2 generic (10% of 20).
+    # 20 examples requested -> interest 6, recall 5, curation 4, absorption 3,
+    # self 2; no narratives so self is skipped -> 18 requests, 1 junk reject
+    # (recall-00000) -> 17, + 2 generic (10% of 20) = 19.
     types = {c.example_type for c in candidates}
     assert "generic" in types and "interest" in types
-    assert len(candidates) == 21
+    assert len(candidates) == 19
     rejects = (tmp_path / "rejects.jsonl").read_text().splitlines()
     assert len(rejects) == 1 and "recall-00000" in rejects[0]
     holdout = json.loads((tmp_path / "holdout.json").read_text())

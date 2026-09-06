@@ -45,10 +45,11 @@ class EnrichConfig:
 @dataclass(frozen=True)
 class SynthesizeConfig:
     total_examples: int = 3000
-    mix_interest: float = 0.40
+    mix_interest: float = 0.30
     mix_recall: float = 0.25
     mix_curation: float = 0.20
     mix_absorption: float = 0.15
+    mix_self: float = 0.10
     generic_fraction: float = 0.10
     holdout_fraction: float = 0.10
     synthesis_model: str = "claude-sonnet-5"

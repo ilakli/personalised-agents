@@ -4,8 +4,8 @@ from personalised_agents.config import load_config
 def test_synthesize_defaults(tmp_path):
     s = load_config(tmp_path / "nope.yaml").synthesize
     assert s.total_examples == 3000
-    assert (s.mix_interest, s.mix_recall, s.mix_curation, s.mix_absorption) == (
-        0.40, 0.25, 0.20, 0.15,
+    assert (s.mix_interest, s.mix_recall, s.mix_curation, s.mix_absorption, s.mix_self) == (
+        0.30, 0.25, 0.20, 0.15, 0.10,
     )
     assert s.generic_fraction == 0.10
     assert s.holdout_fraction == 0.10
@@ -20,4 +20,4 @@ def test_synthesize_overrides(tmp_path):
     s = load_config(path).synthesize
     assert s.total_examples == 100
     assert s.seed == 1
-    assert s.mix_interest == 0.40
+    assert s.mix_interest == 0.30

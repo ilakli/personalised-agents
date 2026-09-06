@@ -40,10 +40,13 @@ enrich:
 synthesize:
   # Total corpus-grounded examples (2000-4000 sensible); generic adds ~10% on top.
   total_examples: 3000
-  mix_interest: 0.40
+  mix_interest: 0.30
   mix_recall: 0.25
   mix_curation: 0.20
   mix_absorption: 0.15
+  # Self-model examples ("why do I keep reading about X?"); needs reviewed
+  # intent narratives (enrich --intent) — skipped with a note otherwise.
+  mix_self: 0.10
   generic_fraction: 0.10
   # Pages reserved for stage-5 evaluation; never used for training examples.
   holdout_fraction: 0.10
