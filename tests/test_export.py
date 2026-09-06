@@ -28,8 +28,10 @@ PAGE = page()
 PAGES = {PAGE.page_id: PAGE}
 
 
-def cand(flags=(), answer=LONG):
-    return make_candidate("recall", msgs(answer), [PAGE.page_id], list(flags))
+def cand(flags=(), answer=LONG, situated=False):
+    return make_candidate(
+        "recall", msgs(answer), [PAGE.page_id], list(flags), situated=situated
+    )
 
 
 def decision(candidate, verdict, payload=None, reason=None):
@@ -247,13 +249,51 @@ def test_export_cli_edit_bounces_when_its_own_grounding_page_is_now_holdout(tmp_
 
 
 def test_edit_with_a_narrative_number_passes_when_narratives_are_supplied():
+    # 230 (three digits) rather than a one/two-digit count, so this still
+    # exercises the narrative-matching path rather than the small-number
+    # carve-out in synthesize/validate.py's scrub rule.
     candidate = make_candidate("self", msgs("Because you keep coming back to it. " * 8), [PAGE.page_id], [])
-    edited = {"messages": msgs("You came back to the Guide 23 times. " * 8)}
+    edited = {"messages": msgs("You came back to the Guide 230 times. " * 8)}
     decisions = as_map(decision(candidate, "edit", payload=edited))
     bounced = select([candidate], decisions, PAGES)
     assert bounced.counts["bounced_edits"] == 1
-    ok = select([candidate], decisions, PAGES, narratives=("You returned 23 times.",))
+    ok = select([candidate], decisions, PAGES, narratives=("You returned 230 times.",))
     assert ok.counts["edited"] == 1
+
+
+def test_edit_number_not_bounced_for_non_situated_candidate_even_with_narratives():
+    # Regression: once any narratives exist, every edited candidate used to
+    # get re-scrubbed against them regardless of whether it was generated
+    # from a narrative-situated request. A plain (non-situated) recall edit
+    # must not be bounced just because narratives happen to be supplied.
+    c = cand(situated=False)
+    edited = msgs(LONG + " It happened 450000 times or so.")
+    result = select(
+        [c], as_map(decision(c, "edit", payload={"messages": edited})), PAGES,
+        narratives=("Some unrelated narrative text.",),
+    )
+    assert result.counts["edited"] == 1
+    assert result.counts["bounced_edits"] == 0
+
+
+def test_edit_number_bounced_for_situated_candidate_with_narratives():
+    c = cand(situated=True)
+    edited = msgs(LONG + " It happened 450000 times or so.")
+    result = select(
+        [c], as_map(decision(c, "edit", payload={"messages": edited})), PAGES,
+        narratives=("Some unrelated narrative text.",),
+    )
+    assert result.counts["bounced_edits"] == 1
+
+
+def test_edit_number_bounced_for_self_candidate_regardless_of_situated_flag():
+    c = make_candidate("self", msgs(LONG), [PAGE.page_id], [], situated=False)
+    edited = msgs(LONG + " It happened 450000 times or so.")
+    result = select(
+        [c], as_map(decision(c, "edit", payload={"messages": edited})), PAGES,
+        narratives=("Some unrelated narrative text.",),
+    )
+    assert result.counts["bounced_edits"] == 1
 
 
 def test_edit_referencing_a_page_absent_from_pages_by_id_bounces():

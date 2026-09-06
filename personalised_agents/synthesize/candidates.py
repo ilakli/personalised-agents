@@ -33,6 +33,7 @@ class Candidate:
     grounding: tuple[str, ...]
     flags: tuple[str, ...]
     auto_accept: bool
+    situated: bool = False
 
 
 def make_candidate(
@@ -40,6 +41,8 @@ def make_candidate(
     messages: Sequence[dict],
     grounding: Sequence[str],
     flags: Sequence[str],
+    *,
+    situated: bool = False,
 ) -> Candidate:
     # Rebuild to exactly role/content before identity hashing: extra keys a
     # model reply carries never reach sft_dataset.jsonl, so identity must not
@@ -55,6 +58,7 @@ def make_candidate(
         grounding=ordered,
         flags=tuple(flags),
         auto_accept=not flags,
+        situated=situated,
     )
 
 
@@ -88,6 +92,7 @@ def read_candidates(path: str | Path) -> list[Candidate]:
                 grounding=tuple(raw["grounding"]),
                 flags=tuple(raw["flags"]),
                 auto_accept=raw["auto_accept"],
+                situated=raw.get("situated", False),
             )
         )
     return out

@@ -103,15 +103,21 @@ def run(args: argparse.Namespace) -> int:
                 rejects.write(json.dumps({"custom_id": custom_id, "error": str(error)}) + "\n")
                 rejected += 1
                 continue
+            narratives_for_id = narrative_map.get(custom_id, ())
             hard, flags = validate_example(
                 example_type, messages, grounding, pages_by_id,
-                narratives=narrative_map.get(custom_id, ()),
+                narratives=narratives_for_id,
             )
             if hard:
                 rejects.write(json.dumps({"custom_id": custom_id, "hard": hard}) + "\n")
                 rejected += 1
                 continue
-            candidates.append(make_candidate(example_type, messages, grounding, flags))
+            candidates.append(
+                make_candidate(
+                    example_type, messages, grounding, flags,
+                    situated=bool(narratives_for_id),
+                )
+            )
 
     generic_count = round(synth.total_examples * synth.generic_fraction)
     for messages in load_generic_examples(

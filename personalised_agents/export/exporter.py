@@ -72,7 +72,7 @@ def select(
             ]
             hard, _ = validate_example(
                 candidate.example_type, edited, candidate.grounding, pages_by_id,
-                narratives=narratives,
+                narratives=narratives if (candidate.example_type == "self" or candidate.situated) else (),
             )
             if hard:
                 counts["bounced_edits"] += 1

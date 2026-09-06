@@ -1,3 +1,5 @@
+import json
+
 from personalised_agents.curate.store import item_id
 from personalised_agents.synthesize.candidates import (
     Candidate,
@@ -61,3 +63,37 @@ def test_jsonl_roundtrip(tmp_path):
     assert write_candidates(candidates, path) == 2
     assert read_candidates(path) == candidates
     assert read_candidates(tmp_path / "absent.jsonl") == []
+
+
+def test_situated_flag_is_not_part_of_identity():
+    situated = make_candidate("recall", MESSAGES, ["aa"], [], situated=True)
+    not_situated = make_candidate("recall", MESSAGES, ["aa"], [], situated=False)
+    assert situated.candidate_id == not_situated.candidate_id
+    assert situated.situated is True
+    assert not_situated.situated is False
+
+
+def test_situated_flag_roundtrips_through_jsonl(tmp_path):
+    path = tmp_path / "cands.jsonl"
+    candidates = [make_candidate("self", MESSAGES, ["aa"], [], situated=True)]
+    write_candidates(candidates, path)
+    [loaded] = read_candidates(path)
+    assert loaded.situated is True
+    assert loaded == candidates[0]
+
+
+def test_missing_situated_key_reads_back_false(tmp_path):
+    # Existing sft_candidates.jsonl files predate the `situated` field.
+    candidate = make_candidate("recall", MESSAGES, ["aa"], [])
+    payload = {
+        "candidate_id": candidate.candidate_id,
+        "example_type": candidate.example_type,
+        "messages": list(candidate.messages),
+        "grounding": list(candidate.grounding),
+        "flags": list(candidate.flags),
+        "auto_accept": candidate.auto_accept,
+    }
+    path = tmp_path / "old_candidates.jsonl"
+    path.write_text(json.dumps(payload) + "\n", encoding="utf-8")
+    [loaded] = read_candidates(path)
+    assert loaded.situated is False
