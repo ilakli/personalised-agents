@@ -1,6 +1,8 @@
 """The grounding validator: the model must never be trained to hallucinate a
 fake history. Hard failures are dropped from the candidate set entirely; soft
-flags route the candidate to human review in the curate app."""
+flags route the candidate to human review in the curate app.
+The scrub rule (self examples and any narrative-situated example): no figures
+beyond what the grounding pages and the reviewed narratives contain."""
 
 from __future__ import annotations
 
@@ -9,8 +11,9 @@ from typing import Sequence
 from urllib.parse import urlsplit, urlunsplit
 
 from personalised_agents.enrich.fetch import PageRecord
+from personalised_agents.enrich.intent_validate import digit_tokens, number_allowed
 
-HARD = ("bad-shape", "unknown-grounding", "foreign-url", "no-grounding")
+HARD = ("bad-shape", "unknown-grounding", "foreign-url", "no-grounding", "scrub")
 SOFT = ("no-title-overlap", "short-answer")
 
 URL_PATTERN = re.compile(r"https?://[^\s)\"'<>]+", re.IGNORECASE)
@@ -45,6 +48,8 @@ def validate_example(
     messages: Sequence[dict],
     grounding: Sequence[str],
     pages_by_id: dict[str, PageRecord],
+    *,
+    narratives: Sequence[str] = (),
 ) -> tuple[list[str], list[str]]:
     hard: list[str] = []
     flags: list[str] = []
@@ -70,6 +75,19 @@ def validate_example(
             break
     if hard:
         return hard, flags
+
+    if example_type == "self" or narratives:
+        source = " ".join(
+            f"{pages_by_id[g].title} {pages_by_id[g].summary or ''} {pages_by_id[g].text or ''}"
+            for g in grounding
+        ) + " " + " ".join(narratives)
+        allowed = digit_tokens(source)
+        assistant_all = " ".join(
+            str(m.get("content", "")) for m in messages if m.get("role") == "assistant"
+        )
+        if any(not number_allowed(t, allowed) for t in digit_tokens(assistant_all)):
+            hard.append("scrub")
+            return hard, flags
 
     assistant_text = str(messages[-1].get("content", ""))
     if example_type in ("recall", "absorption"):

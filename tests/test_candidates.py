@@ -47,6 +47,11 @@ def test_make_candidate_strips_extra_keys_before_hashing():
     assert dirty_candidate.candidate_id == clean_candidate.candidate_id
 
 
+def test_self_is_a_known_example_type():
+    from personalised_agents.synthesize.candidates import EXAMPLE_TYPES
+    assert "self" in EXAMPLE_TYPES
+
+
 def test_jsonl_roundtrip(tmp_path):
     candidates = [
         make_candidate("recall", MESSAGES, ["aa"], []),

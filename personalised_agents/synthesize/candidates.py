@@ -11,7 +11,7 @@ from typing import Sequence
 
 from personalised_agents.curate.store import item_id
 
-EXAMPLE_TYPES = ("interest", "recall", "curation", "absorption", "generic")
+EXAMPLE_TYPES = ("interest", "recall", "curation", "absorption", "self", "generic")
 
 
 def identity_payload(

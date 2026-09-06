@@ -246,6 +246,16 @@ def test_export_cli_edit_bounces_when_its_own_grounding_page_is_now_holdout(tmp_
     assert "1 edited examples failed re-validation" in err
 
 
+def test_edit_with_a_narrative_number_passes_when_narratives_are_supplied():
+    candidate = make_candidate("self", msgs("Because you keep coming back to it. " * 8), [PAGE.page_id], [])
+    edited = {"messages": msgs("You came back to the Guide 23 times. " * 8)}
+    decisions = as_map(decision(candidate, "edit", payload=edited))
+    bounced = select([candidate], decisions, PAGES)
+    assert bounced.counts["bounced_edits"] == 1
+    ok = select([candidate], decisions, PAGES, narratives=("You returned 23 times.",))
+    assert ok.counts["edited"] == 1
+
+
 def test_edit_referencing_a_page_absent_from_pages_by_id_bounces():
     # Simulates export/cli.py now building pages_by_id from the veto/holdout
     # scrubbed bundle: a page the candidate isn't grounded on, but that the

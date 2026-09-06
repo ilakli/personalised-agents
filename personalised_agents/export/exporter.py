@@ -29,6 +29,7 @@ def select(
     pages_by_id: dict[str, PageRecord],
     *,
     vetoed_page_ids: Iterable[str] = (),
+    narratives: Sequence[str] = (),
 ) -> ExportResult:
     dataset: list[tuple[dict, ...]] = []
     preferences: list[dict] = []
@@ -70,7 +71,8 @@ def select(
                 for m in (decision.payload or {}).get("messages", [])
             ]
             hard, _ = validate_example(
-                candidate.example_type, edited, candidate.grounding, pages_by_id
+                candidate.example_type, edited, candidate.grounding, pages_by_id,
+                narratives=narratives,
             )
             if hard:
                 counts["bounced_edits"] += 1

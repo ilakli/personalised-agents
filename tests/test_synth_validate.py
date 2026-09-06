@@ -81,3 +81,32 @@ def test_uppercase_scheme_grounded_url_is_fine():
     text = LONG + " see HTTPS://DOCS.EXAMPLE.COM/streaming-guide"
     hard, _ = validate_example("recall", msgs(text), ["aa"], PAGES)
     assert hard == []
+
+
+def test_scrub_rejects_figures_absent_from_pages_and_narratives():
+    answer = "The flat was listed at 450000 and the guide covers backpressure. " * 5
+    hard, _ = validate_example("recall", msgs(answer), ["aa"], PAGES, narratives=("You are house hunting.",))
+    assert "scrub" in hard
+    # Without a narrative attached, recall is not scrubbed (unchanged behaviour).
+    hard, _ = validate_example("recall", msgs(answer), ["aa"], PAGES)
+    assert "scrub" not in hard
+
+
+def test_scrub_allows_numbers_from_narratives_and_dates():
+    answer = "The Streaming Architecture Guide came up 23 times since 2026-03, in short sessions. " * 4
+    hard, _ = validate_example("self", msgs(answer), ["aa"], PAGES, narratives=("You returned 23 times.",))
+    assert hard == []
+
+
+def test_scrub_allows_numbers_present_in_the_grounding_page():
+    pages = {"bb": page(url="https://docs.example.com/v2", title="Guide v2 (2019 edition)")}
+    answer = "You keep going back to the Guide v2 from 2019, mostly skimming. " * 5
+    hard, _ = validate_example("self", msgs(answer), ["bb"], pages)
+    assert hard == []
+
+
+def test_self_examples_are_always_scrubbed_and_need_grounding():
+    hard, _ = validate_example("self", msgs("You spent 999 hours on this. " * 10), ["aa"], PAGES)
+    assert "scrub" in hard
+    hard, _ = validate_example("self", msgs("You read a lot about streaming. " * 10), [], PAGES)
+    assert "no-grounding" in hard

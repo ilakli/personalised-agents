@@ -40,8 +40,11 @@ def run(args: argparse.Namespace) -> int:
     )
     pages_by_id = {p.page_id: p for p in bundle.pages}
     veto_ids = vetoed_page_ids(args.corpus_dir, args.decisions)
+    narratives = list(bundle.cluster_narratives.values())
+    if bundle.global_narrative:
+        narratives.append(bundle.global_narrative)
     decisions = load_effective_decisions(args.decisions)
-    result = select(candidates, decisions, pages_by_id, vetoed_page_ids=veto_ids)
+    result = select(candidates, decisions, pages_by_id, vetoed_page_ids=veto_ids, narratives=narratives)
 
     dataset_path = Path(args.dataset or synth.dataset_path)
     preferences_path = Path(args.preferences or synth.preferences_path)
