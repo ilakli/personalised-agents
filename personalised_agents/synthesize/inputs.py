@@ -7,12 +7,14 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Sequence
 
 from personalised_agents.curate.store import item_id, load_effective_decisions
+from personalised_agents.enrich.clusters import load_clusters
 from personalised_agents.enrich.fetch import PageRecord, load_pages
+from personalised_agents.enrich.intent import effective_narratives, read_intent, strip_tags
 
 
 def page_item_id(url: str) -> str:
@@ -45,11 +47,16 @@ class CorpusBundle:
     holdout_ids: tuple of page_ids reserved for stage-5 evaluation
     profile: user's browsing profile
     trails: browsing trails scrubbed to exclude vetoed and held-out page entries
+    page_cluster: page_id -> cluster_id from clusters.json; cluster_labels; cluster_narratives: effective (kept or edited) narratives with evidence tags stripped; global_narrative: same for the global record, or None
     """
     pages: tuple[PageRecord, ...]
     holdout_ids: tuple[str, ...]
     profile: str
     trails: tuple[dict, ...]
+    page_cluster: dict[str, int] = field(default_factory=dict)
+    cluster_labels: dict[int, str] = field(default_factory=dict)
+    cluster_narratives: dict[int, str] = field(default_factory=dict)
+    global_narrative: str | None = None
 
 
 def load_bundle(
@@ -96,11 +103,23 @@ def load_bundle(
 
     profile_path = corpus_dir / "profile.md"
     profile = profile_path.read_text(encoding="utf-8") if profile_path.exists() else ""
+
+    clusters = load_clusters(corpus_dir / "clusters.json")
+    page_cluster = {pid: c.cluster_id for c in clusters for pid in c.page_ids}
+    cluster_labels = {c.cluster_id: c.label for c in clusters}
+    effective = effective_narratives(read_intent(corpus_dir / "intent.jsonl"), decisions)
+    cluster_narratives = {cid: strip_tags(text) for cid, text in effective.items() if cid is not None}
+    global_narrative = strip_tags(effective[None]) if None in effective else None
+
     return CorpusBundle(
         pages=train,
         holdout_ids=holdout,
         profile=profile,
         trails=tuple(scrubbed_trails),
+        page_cluster=page_cluster,
+        cluster_labels=cluster_labels,
+        cluster_narratives=cluster_narratives,
+        global_narrative=global_narrative,
     )
 
 

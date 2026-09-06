@@ -185,3 +185,40 @@ def test_write_holdout_and_read_trails(tmp_path):
     write_holdout(("aa", "bb"), tmp_path / "nested" / "holdout.json")
     assert json.loads((tmp_path / "nested" / "holdout.json").read_text())["page_ids"] == ["aa", "bb"]
     assert read_trails(tmp_path / "absent.jsonl") == []
+
+
+def test_bundle_carries_clusters_and_effective_narratives(tmp_path):
+    from personalised_agents.enrich.clusters import Cluster, write_clusters
+    from personalised_agents.enrich.intent import IntentRecord, write_intent
+
+    urls = [f"https://docs.example.com/{i}" for i in range(4)]
+    corpus = make_corpus(tmp_path, urls)
+    ids = [page(u).page_id for u in urls]
+    write_clusters([
+        Cluster(cluster_id=0, label="Guides", page_ids=tuple(ids[:2]), top_domains=("docs.example.com",), size=2),
+        Cluster(cluster_id=1, label="Other", page_ids=tuple(ids[2:]), top_domains=("docs.example.com",), size=2),
+    ], corpus / "clusters.json")
+
+    def rec(i, cid, kind="cluster"):
+        return IntentRecord(
+            intent_id=str(i) * 64, kind=kind, cluster_id=cid, label="L", active=True, since="2026-06",
+            stage="exploring", narrative=f"Narrative {i} [tag {i}].", evidence_tags=(f"tag {i}",),
+        )
+
+    write_intent([rec(1, 0), rec(2, 1), rec(3, None, "global")], corpus / "intent.jsonl")
+    decisions = tmp_path / "decisions.jsonl"
+    append_decision(decisions, Decision(item_id="1" * 64, mode="intent", verdict="keep", ts="t"))
+    append_decision(decisions, Decision(item_id="2" * 64, mode="intent", verdict="edit", ts="t", payload={"narrative": "Edited [x]."}))
+    append_decision(decisions, Decision(item_id="3" * 64, mode="intent", verdict="keep", ts="t"))
+
+    bundle = load_bundle(corpus, decisions, holdout_fraction=0)
+    assert bundle.page_cluster == {ids[0]: 0, ids[1]: 0, ids[2]: 1, ids[3]: 1}
+    assert bundle.cluster_labels == {0: "Guides", 1: "Other"}
+    assert bundle.cluster_narratives == {0: "Narrative 1.", 1: "Edited."}
+    assert bundle.global_narrative == "Narrative 3."
+
+
+def test_bundle_defaults_without_clusters_or_intent(tmp_path):
+    corpus = make_corpus(tmp_path, ["https://docs.example.com/a", "https://docs.example.com/b"])
+    bundle = load_bundle(corpus, tmp_path / "decisions.jsonl", holdout_fraction=0)
+    assert bundle.page_cluster == {} and bundle.cluster_narratives == {} and bundle.global_narrative is None
