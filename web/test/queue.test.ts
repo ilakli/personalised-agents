@@ -184,4 +184,15 @@ describe("intentQueue", () => {
     });
     expect(intentQueue(dataDir).items.length).toBe(1);
   });
+
+  test("a malformed line is skipped rather than throwing", () => {
+    mkdirSync(join(dataDir, "corpus"), { recursive: true });
+    writeFileSync(
+      join(dataDir, "corpus", "intent.jsonl"),
+      `${JSON.stringify(rec("1".repeat(64)))}\nnot json\n`,
+    );
+    const queue = intentQueue(dataDir);
+    expect(queue.items.length).toBe(1);
+    expect(queue.total).toBe(1);
+  });
 });

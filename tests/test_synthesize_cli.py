@@ -141,6 +141,7 @@ def test_undecided_intent_blocks_synthesize(tmp_path, corpus, capsys):
     err = capsys.readouterr().err
     assert "1 intent record" in err and "intent tab" in err
     assert not (tmp_path / "sft_candidates.jsonl").exists()
+    assert not (tmp_path / "holdout.json").exists()
 
 
 def test_kept_intent_enables_self_examples_and_announces_fresh_review(tmp_path, corpus, capsys):

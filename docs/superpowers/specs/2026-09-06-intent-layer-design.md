@@ -62,9 +62,10 @@ visits.
 - `stage` ∈ `exploring | evaluating | deciding | maintaining | dormant`.
 - `narrative`: 3–6 sentences, second person, **every sentence carrying an
   evidence tag** in square brackets. The intent validator rejects any
-  narrative with an untagged sentence, any tag not derivable from the
-  bundle, or any digit-bearing token that is not a date/month or a count
-  drawn from the bundle (the scrubbing floor: no prices, no addresses).
+  narrative with an untagged sentence, any bracket tag not listed in the
+  reply's own `evidence_tags`, or any digit-bearing token that is not a
+  date/month or a count drawn from the bundle (the scrubbing floor: no
+  prices, no addresses).
 - `intent_id` is content-addressed over the *evidence bundle*, so
   re-running enrich on unchanged data carries review verdicts forward, and
   changed evidence surfaces the narrative for re-review. For the `global`

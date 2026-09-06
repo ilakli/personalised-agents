@@ -168,7 +168,12 @@ export function intentQueue(dataDir: string) {
   let total = 0;
   for (const line of readFileSync(path, "utf8").split("\n")) {
     if (!line.trim()) continue;
-    const r = JSON.parse(line);
+    let r: any;
+    try {
+      r = JSON.parse(line);
+    } catch {
+      continue;
+    }
     total += 1;
     const decision = effective.get(r.intent_id);
     if (decision && decision.mode === "intent") {
