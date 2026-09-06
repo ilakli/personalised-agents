@@ -33,6 +33,19 @@ def world(tmp_path, monkeypatch):
         )
     (corpus / "profile.md").write_text("# Browsing profile\n", encoding="utf-8")
 
+    from personalised_agents.curate.store import Decision, append_decision
+    from personalised_agents.enrich.clusters import Cluster, write_clusters
+    from personalised_agents.enrich.fetch import load_pages
+    from personalised_agents.enrich.intent import IntentRecord, write_intent
+
+    ids = tuple(p.page_id for p in load_pages(corpus / "pages"))
+    write_clusters([Cluster(cluster_id=0, label="Guides", page_ids=ids, top_domains=("docs.example.com",), size=len(ids))], corpus / "clusters.json")
+    record = IntentRecord(intent_id="7" * 64, kind="cluster", cluster_id=0, label="Guides", active=True,
+                          since="2026-06", stage="exploring", narrative="You keep reading guides [repeat visits].",
+                          evidence_tags=("repeat visits",))
+    write_intent([record], corpus / "intent.jsonl")
+    append_decision(tmp_path / "decisions.jsonl", Decision(item_id=record.intent_id, mode="intent", verdict="keep", ts="t"))
+
     class FakeBatch:
         def run(self, requests):
             return {r["custom_id"]: GOOD for r in requests}
@@ -61,6 +74,7 @@ def test_full_synthetic_pipeline(world, capsys):
                  "--holdout", str(tmp / "holdout.json")]) == 0
     candidates = read_candidates(tmp / "cands.jsonl")
     assert candidates
+    assert any(c.example_type == "self" for c in candidates)
 
     flagged = [c for c in candidates if c.flags]
     if flagged:  # reject one flagged candidate through the store, like the app would

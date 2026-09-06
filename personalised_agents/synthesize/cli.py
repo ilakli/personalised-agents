@@ -11,6 +11,8 @@ from pathlib import Path
 
 from personalised_agents.claude_batch import AnthropicBatchClient
 from personalised_agents.config import Config, MissingSecretError, load_config
+from personalised_agents.curate.store import load_effective_decisions
+from personalised_agents.enrich.intent import read_intent, undecided_intent
 from personalised_agents.synthesize.candidates import make_candidate, write_candidates
 from personalised_agents.synthesize.generic import default_fetch_text, load_generic_examples
 from personalised_agents.synthesize.inputs import load_bundle, write_holdout
@@ -58,13 +60,32 @@ def run(args: argparse.Namespace) -> int:
     if not bundle.pages:
         print("Corpus has no usable pages after vetoes/holdout.", file=sys.stderr)
         return 1
+    undecided = undecided_intent(
+        read_intent(corpus_dir / "intent.jsonl"), load_effective_decisions(args.decisions)
+    )
+    if undecided:
+        print(
+            f"{len(undecided)} intent record{'s are' if len(undecided) != 1 else ' is'} undecided; "
+            "review them first: personalised-agents curate (intent tab).",
+            file=sys.stderr,
+        )
+        return 1
     write_holdout(bundle.holdout_ids, holdout_path)
 
     counts = mix_counts(synth.total_examples, synth)
-    requests, grounding_map, _ = build_requests(
+    requests, grounding_map, narrative_map = build_requests(
         bundle, counts,
         model=synth.synthesis_model, page_char_limit=synth.page_char_limit, seed=synth.seed,
     )
+    situated = sum(1 for n in narrative_map.values() if n)
+    if situated:
+        print(
+            f"Intent narratives attached to {situated} of {len(requests)} requests "
+            f"({len(bundle.cluster_narratives)} cluster + {'1' if bundle.global_narrative else '0'} global). "
+            "Regenerated examples get new ids, so this is a fresh review pass."
+        )
+    if counts.get("self", 0) and not any(cid.startswith("self-") for cid in grounding_map):
+        print("No effective intent narratives: self examples skipped (run enrich --intent, then review the intent tab).")
     print(f"Submitting {len(requests)} generation requests...")
     results = client.run(requests)
 
@@ -82,7 +103,10 @@ def run(args: argparse.Namespace) -> int:
                 rejects.write(json.dumps({"custom_id": custom_id, "error": str(error)}) + "\n")
                 rejected += 1
                 continue
-            hard, flags = validate_example(example_type, messages, grounding, pages_by_id)
+            hard, flags = validate_example(
+                example_type, messages, grounding, pages_by_id,
+                narratives=narrative_map.get(custom_id, ()),
+            )
             if hard:
                 rejects.write(json.dumps({"custom_id": custom_id, "hard": hard}) + "\n")
                 rejected += 1

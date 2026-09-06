@@ -116,3 +116,41 @@ def test_missing_key_fails_fast(tmp_path, corpus, monkeypatch, capsys):
 def test_missing_corpus_errors(tmp_path, corpus, capsys):
     assert main(args(tmp_path, tmp_path / "nope")) == 1
     assert "corpus" in capsys.readouterr().err.lower()
+
+
+from personalised_agents.curate.store import Decision, append_decision
+from personalised_agents.enrich.clusters import Cluster, write_clusters
+from personalised_agents.enrich.intent import IntentRecord, write_intent
+
+
+def add_intent(corpus_dir, decisions_path, verdict):
+    from personalised_agents.enrich.fetch import load_pages
+    ids = tuple(p.page_id for p in load_pages(corpus_dir / "pages"))
+    write_clusters([Cluster(cluster_id=0, label="Guides", page_ids=ids, top_domains=("docs.example.com",), size=len(ids))], corpus_dir / "clusters.json")
+    record = IntentRecord(intent_id="7" * 64, kind="cluster", cluster_id=0, label="Guides", active=True,
+                          since="2026-06", stage="exploring", narrative="You keep reading guides [repeat visits].",
+                          evidence_tags=("repeat visits",))
+    write_intent([record], corpus_dir / "intent.jsonl")
+    if verdict:
+        append_decision(decisions_path, Decision(item_id=record.intent_id, mode="intent", verdict=verdict, ts="t"))
+
+
+def test_undecided_intent_blocks_synthesize(tmp_path, corpus, capsys):
+    add_intent(corpus, tmp_path / "decisions.jsonl", verdict=None)
+    assert main(args(tmp_path, corpus)) == 1
+    err = capsys.readouterr().err
+    assert "1 intent record" in err and "intent tab" in err
+    assert not (tmp_path / "sft_candidates.jsonl").exists()
+
+
+def test_kept_intent_enables_self_examples_and_announces_fresh_review(tmp_path, corpus, capsys):
+    add_intent(corpus, tmp_path / "decisions.jsonl", verdict="keep")
+    assert main(args(tmp_path, corpus)) == 0
+    candidates = read_candidates(tmp_path / "sft_candidates.jsonl")
+    assert [c.example_type for c in candidates].count("self") == 2
+    assert "fresh review pass" in capsys.readouterr().out
+
+
+def test_self_skip_is_announced_without_narratives(tmp_path, corpus, capsys):
+    assert main(args(tmp_path, corpus)) == 0
+    assert "self examples skipped" in capsys.readouterr().out
