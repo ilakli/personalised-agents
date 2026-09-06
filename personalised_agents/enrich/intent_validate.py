@@ -31,11 +31,18 @@ def digit_tokens(text: str) -> set[str]:
 
 
 def number_allowed(token: str, allowed: set[str]) -> bool:
-    """`90s`, `23k`, `4h` are judged on their numeric core as well as whole."""
-    core = re.sub(r"[a-z]+$", "", token)
+    """Unit and ordinal suffixes (s, h, min, 1st, 2nd, etc.) are judged on
+    their numeric core as well as whole. Magnitude suffixes (k, m, b) are never
+    stripped — they must match explicit allowed forms like `41k`."""
+    unit_suffixes = {"s", "sec", "secs", "min", "mins", "h", "hr", "hrs", "x", "d", "st", "nd", "rd", "th"}
+    match = re.match(r"^(?P<core>.*?)(?P<suffix>[a-z]+)$", token)
+    if match and match.group("suffix") in unit_suffixes:
+        candidates = {token, match.group("core")}
+    else:
+        candidates = {token}
     return any(
         candidate in allowed or is_date_token(candidate)
-        for candidate in {token, core}
+        for candidate in candidates
         if candidate
     )
 

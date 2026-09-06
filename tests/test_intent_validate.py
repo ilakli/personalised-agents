@@ -47,6 +47,10 @@ def test_unit_suffixes_are_judged_on_their_core():
     assert number_allowed("41k", {"41k"})
     assert number_allowed("2026-03", set())
     assert not number_allowed("450000", {"90"})
+    assert not number_allowed("230k", {"230"})
+    assert number_allowed("15min", {"15"})
+    assert number_allowed("3rd", {"3"})
+    assert not number_allowed("2m", {"2"})
 
 
 def test_allowed_numbers_include_humanised_forms():
