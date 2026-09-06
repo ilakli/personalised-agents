@@ -32,3 +32,8 @@ def test_extract_section_is_unaffected(tmp_path):
     path = tmp_path / "config.yaml"
     path.write_text("enrich:\n  top_pages: 100\n")
     assert load_config(path).extract.session_gap_minutes == 30
+
+
+def test_intent_model_default(tmp_path):
+    from personalised_agents.config import load_config
+    assert load_config(tmp_path / "nope.yaml").enrich.intent_model == "claude-sonnet-5"

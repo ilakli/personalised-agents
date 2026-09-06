@@ -27,6 +27,8 @@ enrich:
   page_text_limit: 6000
   summary_model: claude-haiku-4-5
   label_model: claude-opus-5
+  # Model for the intent narratives (enrich --intent); ~13 calls per run.
+  intent_model: claude-sonnet-5
   batch_poll_seconds: 30
   # Extra privacy-blocklist keywords (matched against hostname and path),
   # e.g. [gamble, crypto]. Extends the built-in defaults; cannot remove them.

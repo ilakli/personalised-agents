@@ -184,3 +184,107 @@ def test_recluster_without_corpus_errors(workspace, capsys):
     keep(workspace, "docs.example.com")
     assert main(args(workspace, "--recluster")) == 1
     assert "--confirmed" in capsys.readouterr().err
+
+
+CLUSTER_REPLY = json.dumps({
+    "active": True, "since": "2026-08", "stage": "exploring",
+    "narrative": "You keep returning to these guides [repeat visits]. Sessions are short [short dwell]. The interest is recent [first seen 2026-08].",
+    "evidence_tags": ["repeat visits", "short dwell", "first seen 2026-08"],
+})
+GLOBAL_REPLY = json.dumps({
+    "active": True, "since": "2026-08", "stage": "exploring",
+    "narrative": "Right now you are exploring guides [repeat visits]. It is new [first seen 2026-08]. Sessions stay short [short dwell].",
+    "evidence_tags": ["repeat visits", "first seen 2026-08", "short dwell"],
+})
+
+
+class IntentFakeBatch:
+    def __init__(self):
+        self.calls: list[list[str]] = []
+
+    def run(self, requests):
+        self.calls.append([r["custom_id"] for r in requests])
+        out = {}
+        for r in requests:
+            out[r["custom_id"]] = GLOBAL_REPLY if r["custom_id"] == "intent-global" else CLUSTER_REPLY
+        return out
+
+
+@pytest.fixture
+def intent_world(workspace, monkeypatch):
+    fake = IntentFakeBatch()
+    main(args(workspace, "--filter"))
+    keep(workspace, "docs.example.com")
+    assert main(args(workspace, "--confirmed")) == 0
+    monkeypatch.setattr(enrich_cli, "make_batch_client", lambda config: fake)
+    return workspace, fake
+
+
+def read_intent_file(ws):
+    from personalised_agents.enrich.intent import read_intent
+    return read_intent(ws["corpus"] / "intent.jsonl")
+
+
+def test_intent_without_clusters_errors(intent_world, capsys):
+    ws, _ = intent_world
+    (ws["corpus"] / "clusters.json").unlink()
+    assert main(args(ws, "--intent")) == 1
+    assert "--recluster" in capsys.readouterr().err
+
+
+def test_first_intent_run_writes_cluster_records_only(intent_world, capsys):
+    ws, fake = intent_world
+    assert main(args(ws, "--intent")) == 0
+    records = read_intent_file(ws)
+    assert records and all(r.kind == "cluster" for r in records)
+    assert all(len(r.intent_id) == 64 for r in records)
+    assert "intent-global" not in {cid for call in fake.calls for cid in call}
+    out = capsys.readouterr().out
+    assert "intent tab" in out and "awaiting review" in out
+
+
+def test_second_run_after_review_adds_global_and_reuses_cluster_records(intent_world):
+    ws, fake = intent_world
+    main(args(ws, "--intent"))
+    first = read_intent_file(ws)
+    for record in first:
+        append_decision(ws["decisions"], Decision(
+            item_id=record.intent_id, mode="intent", verdict="keep", ts="2026-08-31T00:00:00+00:00",
+        ))
+    assert main(args(ws, "--intent")) == 0
+    second = read_intent_file(ws)
+    assert [r.intent_id for r in second if r.kind == "cluster"] == [r.intent_id for r in first]
+    assert [r.kind for r in second][-1] == "global"
+    assert fake.calls[-1] == ["intent-global"]
+    # Third run: nothing to generate.
+    calls_before = len(fake.calls)
+    assert main(args(ws, "--intent")) == 0
+    assert len(fake.calls) == calls_before
+
+
+def test_rejected_cluster_is_excluded_from_global_and_invalid_reply_is_logged(intent_world, monkeypatch):
+    ws, fake = intent_world
+    main(args(ws, "--intent"))
+    first = read_intent_file(ws)
+    for record in first:
+        append_decision(ws["decisions"], Decision(
+            item_id=record.intent_id, mode="intent", verdict="reject", ts="2026-08-31T00:00:00+00:00",
+        ))
+    assert main(args(ws, "--intent")) == 0
+    assert all(r.kind == "cluster" for r in read_intent_file(ws))  # no global: nothing effective
+
+    # Fresh state: make the reply invalid and check the rejects log.
+    (ws["corpus"] / "intent.jsonl").unlink()
+
+    class BadBatch:
+        def run(self, requests):
+            return {
+                r["custom_id"]: '{"active": true, "since": "2026-08", "stage": "nope", "narrative": "x", "evidence_tags": ["t"]}'
+                for r in requests
+            }
+
+    monkeypatch.setattr(enrich_cli, "make_batch_client", lambda config: BadBatch())
+    assert main(args(ws, "--intent")) == 0
+    assert read_intent_file(ws) == []
+    rejects = (ws["corpus"] / "intent_rejects.jsonl").read_text().splitlines()
+    assert rejects and "bad-stage" in rejects[0]

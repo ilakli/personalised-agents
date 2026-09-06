@@ -34,6 +34,7 @@ class EnrichConfig:
     page_text_limit: int = 6000
     summary_model: str = "claude-haiku-4-5"
     label_model: str = "claude-opus-5"
+    intent_model: str = "claude-sonnet-5"
     batch_poll_seconds: int = 30
     blocklist_extra: tuple[str, ...] = ()
     decisions_path: str = "data/decisions.jsonl"

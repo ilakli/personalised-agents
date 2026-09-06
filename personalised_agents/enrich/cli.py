@@ -4,6 +4,7 @@
   enrich --confirmed  fetch + summarise + cluster + profile for explicitly kept domains
   enrich --recluster  re-cluster an existing corpus (no fetch, no summarise);
                       writes clusters.json for corpora built before it existed
+  enrich --intent     grounded "why" narratives per cluster -> data/corpus/intent.jsonl
 
 The privacy filter runs first in EVERY phase, and the gate has no bypass.
 """
@@ -22,6 +23,7 @@ from personalised_agents.enrich.clusters import cluster_pages, label_clusters, w
 from personalised_agents.enrich.fetch import default_fetch, fetch_pages, load_pages
 from personalised_agents.enrich.filtering import domain_of, filter_records
 from personalised_agents.enrich.gate import read_candidates, resolve_gate, write_candidates
+from personalised_agents.enrich.intent_run import generate_intent
 from personalised_agents.enrich.profile import CorpusStats, render_profile, write_profile
 from personalised_agents.enrich.scoring import domain_stats, score_urls
 from personalised_agents.enrich.summarise import summarise_pages
@@ -45,6 +47,7 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     phase.add_argument("--filter", action="store_true", dest="filter_phase")
     phase.add_argument("--confirmed", action="store_true")
     phase.add_argument("--recluster", action="store_true")
+    phase.add_argument("--intent", action="store_true")
     parser.add_argument("--history", default="data/history.jsonl")
     parser.add_argument("--decisions", default=None)
     parser.add_argument("--review-dir", default=None)
@@ -131,6 +134,38 @@ def run(args: argparse.Namespace) -> int:
 
     kept_domains = set(gate.kept)
     confirmed = [r for r in kept_records if domain_of(r.url) in kept_domains]
+
+    if args.intent:
+        if not (corpus_dir / "clusters.json").exists():
+            print(
+                f"No clusters at {corpus_dir}/clusters.json; run enrich --confirmed "
+                "(or enrich --recluster for an existing corpus) first.",
+                file=sys.stderr,
+            )
+            return 1
+        result = generate_intent(
+            corpus_dir=corpus_dir, decisions_path=decisions_path, records=confirmed,
+            client=client, enrich=enrich,
+            holdout_fraction=config.synthesize.holdout_fraction,
+            now=datetime.now(timezone.utc),
+        )
+        print(
+            f"Intent: {result.cluster_total} cluster records "
+            f"({result.cluster_new} new, {result.cluster_reused} unchanged, "
+            f"{result.cluster_failed} failed validation -> {corpus_dir}/intent_rejects.jsonl)."
+        )
+        if result.global_status == "awaiting-review":
+            print(
+                f"Global record: awaiting review ({result.undecided} cluster records undecided). "
+                "Review them: personalised-agents curate (intent tab), then re-run enrich --intent."
+            )
+        elif result.global_status == "no-narratives":
+            print("Global record: skipped — no kept or edited cluster narratives.")
+        elif result.global_status == "failed":
+            print("Global record: reply failed validation; re-run enrich --intent to retry.")
+        else:
+            print(f"Global record: {result.global_status}. Review it: personalised-agents curate (intent tab).")
+        return 0
 
     if args.recluster:
         pages_dir = corpus_dir / "pages"
