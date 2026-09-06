@@ -110,3 +110,28 @@ def test_self_examples_are_always_scrubbed_and_need_grounding():
     assert "scrub" in hard
     hard, _ = validate_example("self", msgs("You read a lot about streaming. " * 10), [], PAGES)
     assert "no-grounding" in hard
+
+
+def test_scrub_allows_numbered_lists_and_small_numbers_when_situated():
+    answer = (
+        "Here is what stands out about the Streaming Architecture Guide, based on "
+        "how you have been reading it lately.\n"
+        "1. You return to the backpressure sections often, in short bursts.\n"
+        "2. About 10% of the time you skim past the deeper details.\n"
+    ) * 2
+    hard, _ = validate_example(
+        "recall", msgs(answer), ["aa"], PAGES, narratives=("You are exploring streaming systems.",)
+    )
+    assert "scrub" not in hard
+
+
+def test_scrub_still_rejects_large_figures_inside_numbered_lists():
+    answer = (
+        "Notes on the guide, itemized clearly so you can review them at a glance.\n"
+        "1. The flat was listed at 450000 last week.\n"
+        "2. The guide covers backpressure in real depth.\n"
+    ) * 2
+    hard, _ = validate_example(
+        "recall", msgs(answer), ["aa"], PAGES, narratives=("You are house hunting.",)
+    )
+    assert "scrub" in hard
