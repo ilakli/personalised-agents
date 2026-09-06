@@ -22,3 +22,10 @@ def test_readme_documents_what_leaves_the_machine():
     assert "what leaves your machine" in readme
     assert "anthropic" in readme
     assert "together" in readme
+
+
+def test_readme_documents_the_intent_step():
+    readme = (REPO / "README.md").read_text()
+    assert "enrich --intent" in readme
+    assert "intent tab" in readme
+    assert "--recluster" in readme

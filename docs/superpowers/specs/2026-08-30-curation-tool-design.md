@@ -8,7 +8,7 @@
 
 One local web app covering every human-in-the-loop moment in the pipeline, so
 the user's judgment shapes the training data and the evaluation through a
-single interface and a single durable decisions store. Five modes:
+single interface and a single durable decisions store. Six modes (the sixth, `intent`, is specified in `2026-09-06-intent-layer-design.md`):
 
 1. **Domains** — the mandatory enrich review gate.
 2. **Pages** — optional per-page veto within kept domains.

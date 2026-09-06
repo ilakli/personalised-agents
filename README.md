@@ -10,9 +10,13 @@ enrichment stops at a review gate where you approve every domain by hand.
 
 After you approve:
 
-- **Anthropic** receives privacy-filtered page text and summaries, for
-  synthesizing training examples.
-- **Together AI** receives the synthesized training set, for fine-tuning.
+- **Anthropic** receives privacy-filtered page text and summaries for
+  synthesizing training examples, and (if you run the intent layer) intent
+  narratives generated from aggregate behavioural statistics and pages you
+  kept.
+- **Together AI** receives the synthesized training set (which embeds the
+  intent narratives you kept or edited, if you generated them) for
+  fine-tuning.
 
 Your raw history, and any domain you veto, never leaves the machine. All
 personal artifacts live in `data/`, which is gitignored.
@@ -87,6 +91,28 @@ Only explicitly kept domains are fetched. Output lands in `data/corpus/`
 session trails in `trails.jsonl`). Cost: roughly single-digit dollars for
 1,500 page summaries on Haiku at batch pricing.
 
+`enrich --confirmed` also writes `data/corpus/clusters.json` (interest
+cluster membership). A corpus built before that file existed needs one
+cheap pass — no fetching, no summarising, only cluster labels:
+
+    uv run personalised-agents enrich --recluster
+
+Stage 2¾ — the intent layer (optional but recommended; it is what lets the
+model reason about *why* you read, not just what):
+
+    uv run personalised-agents enrich --intent
+
+For every interest cluster this assembles an evidence bundle (top pages,
+trails, dwell, dates, trend) and asks `claude-sonnet-5` for a 3–6 sentence
+narrative in which every sentence carries an evidence tag. A validator
+rejects untagged or underivable sentences and any figure the evidence does
+not contain. Review the narratives in the **intent tab** of
+`personalised-agents curate` (`k` keep · `e` edit · `r` reject); then run
+`enrich --intent` once more to add the global "what you're up to right now"
+card, built only from the narratives you kept, and review that too.
+`synthesize` refuses to run while any intent card is undecided: these
+narratives are embedded in the training examples uploaded to Together AI.
+
 Stage 3 — synthesize training candidates (uses `claude-sonnet-5` via the
 Batches API; expect a few dollars for ~3,000 examples):
 
@@ -96,9 +122,14 @@ Every candidate is grounded in your corpus and checked by a validator —
 anything referencing pages you never visited is rejected outright. Doubtful
 candidates get flags; review them in the **examples** tab of
 `personalised-agents curate` (`k` keep · `e` edit · `r` reject-with-reason).
-About 10% generic instruction data (databricks-dolly-15k) is mixed in to
-protect general ability, and ~10% of your corpus is held out for evaluation
-and never used in training examples.
+The mix is interest 30% / recall 25% / curation 20% / absorption 15% /
+self-model 10% ("why do I keep reading about X?", answered from your reviewed
+narratives), plus about 10% generic instruction data (databricks-dolly-15k)
+to protect general ability. ~10% of your corpus is held out for evaluation
+and never used in training examples. Each grounded example sees only the
+narratives for the clusters its pages belong to, verbatim; re-running
+synthesize after adopting intent regenerates the examples, so expect a fresh
+review pass in the examples tab.
 
 Then produce the final artifacts:
 
