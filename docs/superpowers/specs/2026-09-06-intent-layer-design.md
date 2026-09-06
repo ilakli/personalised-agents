@@ -67,7 +67,18 @@ visits.
   drawn from the bundle (the scrubbing floor: no prices, no addresses).
 - `intent_id` is content-addressed over the *evidence bundle*, so
   re-running enrich on unchanged data carries review verdicts forward, and
-  changed evidence surfaces the narrative for re-review.
+  changed evidence surfaces the narrative for re-review. For the `global`
+  record the bundle is the ordered list of effective cluster narratives it
+  was generated from, so any cluster re-review invalidates it.
+
+### Dependency: persisted clusters
+
+Enrich today builds clusters in memory on the way to `profile.md` and
+never stores membership. `enrich --confirmed` must additionally write
+`data/corpus/clusters.json` (the `Cluster` records including `page_ids`),
+and `--intent` and relevance routing read cluster membership from it.
+Existing corpora need one `--confirmed` re-run (or a `--recluster`
+shortcut that skips fetch/summarise) before `--intent` can run.
 
 ### Generation (approach A)
 
