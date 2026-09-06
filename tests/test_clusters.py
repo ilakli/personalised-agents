@@ -84,3 +84,16 @@ def test_missing_label_result_defaults_to_misc():
     groups = cluster_pages(corpus(), n_clusters=2)
     clusters = label_clusters(groups, FakeBatchClient({}), model="claude-opus-5")
     assert {c.label for c in clusters} == {"Misc"}
+
+
+def test_clusters_round_trip_through_json(tmp_path):
+    from personalised_agents.enrich.clusters import Cluster, load_clusters, write_clusters
+
+    clusters = [
+        Cluster(cluster_id=0, label="Guides", page_ids=("aa", "bb"), top_domains=("docs.example.com",), size=2),
+        Cluster(cluster_id=1, label="Misc", page_ids=("cc",), top_domains=("example.org",), size=1),
+    ]
+    path = tmp_path / "clusters.json"
+    assert write_clusters(clusters, path) == 2
+    assert load_clusters(path) == clusters
+    assert load_clusters(tmp_path / "missing.json") == []

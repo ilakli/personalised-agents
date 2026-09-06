@@ -5,8 +5,10 @@ interfaces here."""
 
 from __future__ import annotations
 
+import json
 from collections import Counter
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Sequence
 
 from personalised_agents.enrich.fetch import PageRecord
@@ -100,3 +102,39 @@ def label_clusters(
             )
         )
     return clusters
+
+
+def write_clusters(clusters: Sequence[Cluster], path: str | Path) -> int:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "clusters": [
+            {
+                "cluster_id": c.cluster_id,
+                "label": c.label,
+                "page_ids": list(c.page_ids),
+                "top_domains": list(c.top_domains),
+                "size": c.size,
+            }
+            for c in clusters
+        ]
+    }
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    return len(clusters)
+
+
+def load_clusters(path: str | Path) -> list[Cluster]:
+    path = Path(path)
+    if not path.exists():
+        return []
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    return [
+        Cluster(
+            cluster_id=int(c["cluster_id"]),
+            label=str(c["label"]),
+            page_ids=tuple(c["page_ids"]),
+            top_domains=tuple(c["top_domains"]),
+            size=int(c["size"]),
+        )
+        for c in raw.get("clusters", [])
+    ]

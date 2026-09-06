@@ -1,9 +1,11 @@
-"""The `enrich` subcommand. Two phases:
+"""The `enrich` subcommand. Phases:
 
   enrich --filter     privacy filter -> data/review/candidate_domains.json, stop
-  enrich --confirmed  fetch + summarise + profile for explicitly kept domains
+  enrich --confirmed  fetch + summarise + cluster + profile for explicitly kept domains
+  enrich --recluster  re-cluster an existing corpus (no fetch, no summarise);
+                      writes clusters.json for corpora built before it existed
 
-The privacy filter runs first in BOTH phases, and the gate has no bypass.
+The privacy filter runs first in EVERY phase, and the gate has no bypass.
 """
 
 from __future__ import annotations
@@ -16,8 +18,8 @@ from pathlib import Path
 from personalised_agents.claude_batch import AnthropicBatchClient
 from personalised_agents.config import Config, MissingSecretError, load_config
 from personalised_agents.curate.store import load_effective_decisions
-from personalised_agents.enrich.clusters import cluster_pages, label_clusters
-from personalised_agents.enrich.fetch import default_fetch, fetch_pages
+from personalised_agents.enrich.clusters import cluster_pages, label_clusters, write_clusters
+from personalised_agents.enrich.fetch import default_fetch, fetch_pages, load_pages
 from personalised_agents.enrich.filtering import domain_of, filter_records
 from personalised_agents.enrich.gate import read_candidates, resolve_gate, write_candidates
 from personalised_agents.enrich.profile import CorpusStats, render_profile, write_profile
@@ -42,11 +44,36 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     phase = parser.add_mutually_exclusive_group(required=True)
     phase.add_argument("--filter", action="store_true", dest="filter_phase")
     phase.add_argument("--confirmed", action="store_true")
+    phase.add_argument("--recluster", action="store_true")
     parser.add_argument("--history", default="data/history.jsonl")
     parser.add_argument("--decisions", default=None)
     parser.add_argument("--review-dir", default=None)
     parser.add_argument("--corpus-dir", default=None)
     parser.set_defaults(func=run)
+
+
+def build_profile(pages, confirmed, client, enrich, corpus_dir: Path, now: datetime) -> int:
+    """Cluster + label + trends + trails + profile.md + clusters.json.
+    Shared by --confirmed and --recluster. Returns the trail count."""
+    groups = cluster_pages(pages, n_clusters=enrich.clusters)
+    clusters = label_clusters(groups, client, model=enrich.label_model)
+    write_clusters(clusters, corpus_dir / "clusters.json")
+
+    trends = compute_trends(
+        confirmed, now=now,
+        recent_days=enrich.recent_days, min_visits=enrich.min_trend_visits,
+    )
+    trail_count = write_trails(build_trails(confirmed), corpus_dir / "trails.jsonl")
+
+    all_times = [t for r in confirmed for t in r.visit_times]
+    stats = CorpusStats(
+        page_count=len(pages),
+        domain_count=len({p.domain for p in pages}),
+        first_visit=min(all_times).date().isoformat() if all_times else "-",
+        last_visit=max(all_times).date().isoformat() if all_times else "-",
+    )
+    write_profile(render_profile(clusters, trends, stats, now), corpus_dir / "profile.md")
+    return trail_count
 
 
 def run(args: argparse.Namespace) -> int:
@@ -105,6 +132,16 @@ def run(args: argparse.Namespace) -> int:
     kept_domains = set(gate.kept)
     confirmed = [r for r in kept_records if domain_of(r.url) in kept_domains]
 
+    if args.recluster:
+        pages_dir = corpus_dir / "pages"
+        if not pages_dir.exists():
+            print(f"No corpus at {corpus_dir}; run enrich --confirmed first.", file=sys.stderr)
+            return 1
+        pages = [p for p in load_pages(pages_dir) if p.domain in kept_domains]
+        trail_count = build_profile(pages, confirmed, client, enrich, corpus_dir, datetime.now(timezone.utc))
+        print(f"Re-clustered {len(pages)} pages: {corpus_dir}/clusters.json, profile.md, trails.jsonl ({trail_count})")
+        return 0
+
     scores = score_urls(confirmed)
     pages = fetch_pages(
         scores,
@@ -125,24 +162,6 @@ def run(args: argparse.Namespace) -> int:
     )
     print("Summaries done.")
 
-    groups = cluster_pages(pages, n_clusters=enrich.clusters)
-    clusters = label_clusters(groups, client, model=enrich.label_model)
-
-    now = datetime.now(timezone.utc)
-    trends = compute_trends(
-        confirmed, now=now,
-        recent_days=enrich.recent_days, min_visits=enrich.min_trend_visits,
-    )
-    trail_count = write_trails(build_trails(confirmed), corpus_dir / "trails.jsonl")
-
-    all_times = [t for r in confirmed for t in r.visit_times]
-    stats = CorpusStats(
-        page_count=len(pages),
-        domain_count=len({p.domain for p in pages}),
-        first_visit=min(all_times).date().isoformat() if all_times else "-",
-        last_visit=max(all_times).date().isoformat() if all_times else "-",
-    )
-    write_profile(render_profile(clusters, trends, stats, now), corpus_dir / "profile.md")
-
-    print(f"Corpus ready: {corpus_dir}/pages, trails.jsonl ({trail_count}), profile.md")
+    trail_count = build_profile(pages, confirmed, client, enrich, corpus_dir, datetime.now(timezone.utc))
+    print(f"Corpus ready: {corpus_dir}/pages, clusters.json, trails.jsonl ({trail_count}), profile.md")
     return 0

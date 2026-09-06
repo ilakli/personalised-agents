@@ -150,3 +150,37 @@ def test_no_bypass_flag_exists():
 
     with pytest.raises(SystemExit):
         build_parser().parse_args(["enrich", "--confirmed", "--skip-review"])
+
+
+def test_confirmed_writes_clusters_json(workspace):
+    main(args(workspace, "--filter"))
+    keep(workspace, "docs.example.com")
+    assert main(args(workspace, "--confirmed")) == 0
+    payload = json.loads((workspace["corpus"] / "clusters.json").read_text())
+    assert payload["clusters"]
+    stored_ids = {pid for c in payload["clusters"] for pid in c["page_ids"]}
+    page_files = {p.stem for p in (workspace["corpus"] / "pages").glob("*.json")}
+    assert stored_ids == page_files
+
+
+def test_recluster_rebuilds_profile_without_fetching(workspace, monkeypatch, capsys):
+    main(args(workspace, "--filter"))
+    keep(workspace, "docs.example.com")
+    assert main(args(workspace, "--confirmed")) == 0
+    (workspace["corpus"] / "clusters.json").unlink()
+
+    def boom(url):
+        raise AssertionError("recluster must not fetch")
+
+    monkeypatch.setattr(enrich_cli, "FETCH_FN", boom)
+    assert main(args(workspace, "--recluster")) == 0
+    assert (workspace["corpus"] / "clusters.json").exists()
+    assert "# Browsing profile" in (workspace["corpus"] / "profile.md").read_text()
+    assert "clusters.json" in capsys.readouterr().out
+
+
+def test_recluster_without_corpus_errors(workspace, capsys):
+    main(args(workspace, "--filter"))
+    keep(workspace, "docs.example.com")
+    assert main(args(workspace, "--recluster")) == 1
+    assert "--confirmed" in capsys.readouterr().err
