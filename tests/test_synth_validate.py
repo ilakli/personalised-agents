@@ -135,3 +135,12 @@ def test_scrub_still_rejects_large_figures_inside_numbered_lists():
         "recall", msgs(answer), ["aa"], PAGES, narratives=("You are house hunting.",)
     )
     assert "scrub" in hard
+
+
+def test_scrub_small_number_carve_out_does_not_cover_magnitude_suffixes():
+    answer = "The flat was listed at 99k, which is roughly what you expected. " * 4
+    hard, _ = validate_example("recall", msgs(answer), ["aa"], PAGES, narratives=("You are house hunting.",))
+    assert "scrub" in hard
+    ok = "You went back 3 times and it came up in 2 of 5 sessions. " * 4
+    hard, _ = validate_example("recall", msgs(ok), ["aa"], PAGES, narratives=("You are house hunting.",))
+    assert hard == []

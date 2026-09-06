@@ -3,7 +3,7 @@ fake history. Hard failures are dropped from the candidate set entirely; soft
 flags route the candidate to human review in the curate app.
 The scrub rule (self examples and any narrative-situated example): no figures
 beyond what the grounding pages and the reviewed narratives contain, except
-line-leading list markers (`1.`, `2)`) and numbers of one or two digits
+line-leading list markers (`1.`, `2)`) and bare one- or two-digit integers
 (percentages, small counts), which are always allowed."""
 
 from __future__ import annotations
@@ -20,7 +20,6 @@ SOFT = ("no-title-overlap", "short-answer")
 
 URL_PATTERN = re.compile(r"https?://[^\s)\"'<>]+", re.IGNORECASE)
 LIST_MARKER = re.compile(r"(?m)^\s*\d{1,2}[.)]\s")
-TRAILING_LETTERS = re.compile(r"[a-z]+$")
 SMALL_NUMBER = re.compile(r"^\d{1,2}$")
 
 
@@ -93,7 +92,7 @@ def validate_example(
         assistant_all = LIST_MARKER.sub("", assistant_all)
         tokens = [
             t for t in digit_tokens(assistant_all)
-            if not SMALL_NUMBER.match(TRAILING_LETTERS.sub("", t))
+            if not SMALL_NUMBER.match(t)
         ]
         if any(not number_allowed(t, allowed) for t in tokens):
             hard.append("scrub")
