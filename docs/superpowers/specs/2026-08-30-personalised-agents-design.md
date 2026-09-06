@@ -4,6 +4,8 @@
 **Status:** Draft for review
 **Amended by:** `2026-08-30-curation-tool-design.md` (curation web app: review
 gates, SFT triage, blind eval/chat)
+**Amended by:** `2026-09-06-intent-layer-design.md` (intent narratives; `self`
+example type; composition/why-do-I eval families; RAG arm)
 
 ## Goal
 
