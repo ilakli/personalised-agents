@@ -1,18 +1,19 @@
 import { useEffect, useState } from "react";
 import { DomainsMode } from "./DomainsMode";
 import { ExamplesMode } from "./ExamplesMode";
+import { IntentMode } from "./IntentMode";
 import { guardedKey } from "./keys";
 import { PagesMode } from "./PagesMode";
 import { useReview } from "./useReview";
 
-export type Mode = "domains" | "pages" | "examples";
+export type Mode = "domains" | "pages" | "examples" | "intent";
 
 export function App() {
   const [mode, setMode] = useState<Mode>("domains");
   return (
     <div className="shell">
       <div className="tabs">
-        {(["domains", "pages", "examples"] as Mode[]).map((m) => (
+        {(["domains", "pages", "examples", "intent"] as Mode[]).map((m) => (
           <button key={m} className={m === mode ? "active" : ""} onClick={() => setMode(m)}>
             {m}
           </button>
@@ -27,10 +28,11 @@ function ModeView({ mode }: { mode: Mode }) {
   const review = useReview(mode);
 
   useEffect(() => {
-    // examples mode owns all of its keys itself (it needs to no-op while its
-    // edit/reject panel is open, which App has no visibility into) — see
-    // ExamplesMode's own guardedKey listener.
-    if (mode === "examples") return;
+    // examples and intent modes own all of their keys themselves (they need
+    // to no-op while their edit/reject panel is open, which App has no
+    // visibility into) — see ExamplesMode's and IntentMode's own guardedKey
+    // listeners.
+    if (mode === "examples" || mode === "intent") return;
     const onKey = guardedKey((key) => {
       if (key === "k") review.verdict("keep");
       else if (key === "v") review.verdict("veto");
@@ -69,6 +71,8 @@ function ModeView({ mode }: { mode: Mode }) {
         <DomainsMode review={review} />
       ) : mode === "pages" ? (
         <PagesMode review={review} />
+      ) : mode === "intent" ? (
+        <IntentMode review={review} />
       ) : (
         <ExamplesMode review={review} />
       )}
