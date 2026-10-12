@@ -6,6 +6,9 @@
 gates, SFT triage, blind eval/chat)
 **Amended by:** `2026-09-06-intent-layer-design.md` (intent narratives; `self`
 example type; composition/why-do-I eval families; RAG arm)
+**Amended by:** `2026-10-12-train-design.md` (Stage 4: base model
+`Qwen/Qwen3.5-4B`, adapter downloaded and remote artifacts deleted; Stage 5:
+all arms served locally — Together discontinued serverless LoRA)
 
 ## Goal
 
