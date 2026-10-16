@@ -2,7 +2,8 @@
 
 `statuses` are returned by job() in order, the last one repeating. The
 special statuses "interrupt" (raises KeyboardInterrupt) and "unreachable"
-(raises RemoteUnavailable) are consumed once each."""
+(raises RemoteUnavailable) are consumed once each. `interrupt_launch` creates
+the job, then raises KeyboardInterrupt before its id is returned (once)."""
 
 from __future__ import annotations
 
@@ -11,6 +12,7 @@ from pathlib import Path
 from personalised_agents.together_client import (
     JobEvent,
     JobState,
+    LaunchRejected,
     RemoteUnavailable,
     UploadRejected,
 )
@@ -32,6 +34,8 @@ class FakeClient:
         download_failures=0,
         delete_failures=None,
         model_ids=("ml-model", "ml-adapter"),
+        reject_launch=None,
+        interrupt_launch=False,
     ):
         self.statuses = list(statuses)
         self.event_list = [JobEvent(type=kind, message=message) for kind, message in events]
@@ -43,6 +47,9 @@ class FakeClient:
         self.download_failures = download_failures
         self.delete_failures = dict(delete_failures or {})
         self.model_ids = model_ids
+        self.reject_launch = reject_launch
+        self.interrupt_launch = interrupt_launch
+        self.jobs: dict[str, str] = {}  # job id -> training file id
         self.uploads: list[str] = []
         self.deleted: list[tuple[str, str]] = []
         self.cancelled: list[str] = []
@@ -64,9 +71,19 @@ class FakeClient:
             raise UploadRejected("INVALID_FORMAT", file_id=file_id)
 
     def create_job(self, **kwargs):
+        if self.reject_launch:
+            raise LaunchRejected(self.reject_launch)
         self.jobs_created += 1
         self.job_kwargs = kwargs
-        return f"ft-{self.jobs_created}"
+        job_id = f"ft-{self.jobs_created}"
+        self.jobs[job_id] = kwargs["training_file"]
+        if self.interrupt_launch:
+            self.interrupt_launch = False
+            raise KeyboardInterrupt
+        return job_id
+
+    def find_jobs(self, training_file):
+        return [job_id for job_id, file_id in self.jobs.items() if file_id == training_file]
 
     def job(self, job_id):
         status = self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]

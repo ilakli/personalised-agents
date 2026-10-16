@@ -201,14 +201,14 @@ def test_losing_contact_leaves_the_run_resumable(tmp_path):
     assert on_disk(tmp_path).in_flight().phase == "training"
 
 
-def test_job_error_fails_the_run_and_deletes_files_only(tmp_path):
+def test_job_error_fails_the_run_and_deletes_files_and_job(tmp_path):
     client = FakeClient(
         statuses=("running", "error"),
         events=[("job_start", "started"), ("job_error", "CUDA out of memory")],
     )
     _, run, _ = finish(tmp_path, client)
     assert run.phase == "failed" and "CUDA out of memory" in run.error
-    assert client.deleted == [("file", "file-1"), ("file", "file-2")]
+    assert client.deleted == [("file", "file-1"), ("file", "file-2"), ("job", "ft-1")]
 
 
 def test_cancel_during_training(tmp_path):
@@ -217,7 +217,7 @@ def test_cancel_during_training(tmp_path):
     flow.cancel(run)
     assert client.cancelled == ["ft-1"]
     assert run.phase == "cancelled"
-    assert client.deleted == [("file", "file-1"), ("file", "file-2")]
+    assert client.deleted == [("file", "file-1"), ("file", "file-2"), ("job", "ft-1")]
 
 
 def test_cancel_during_upload(tmp_path):
@@ -230,11 +230,12 @@ def test_cancel_during_upload(tmp_path):
     assert client.deleted == [("file", "file-1")]
 
 
-def test_failed_download_keeps_everything_and_retries(tmp_path):
+def test_failed_download_keeps_the_model_and_retries(tmp_path):
     client = FakeClient(download_failures=1)
     flow, run, _ = finish(tmp_path, client)
     assert run.phase == "downloading" and "connection reset" in run.error
-    assert client.deleted == []
+    # Training is over, so the uploaded files are already gone; the model stays.
+    assert client.deleted == [("file", "file-1"), ("file", "file-2")]
     assert flow.registry.current is None
     flow.drive(run)
     assert run.phase == "done" and run.adapter_verified and run.error is None
@@ -299,3 +300,73 @@ def test_cleaning_phase_resumes(tmp_path):
     resumed = resumed_flow.drive(resumed_flow.registry.in_flight())
     assert resumed.phase == "done"
     assert client.deleted == [("file", "file-1")]
+
+
+def test_a_refused_launch_fails_and_deletes_the_files(tmp_path):
+    client = FakeClient(reject_launch="lora_r 64 exceeds the maximum of 32")
+    _, run, _ = launch(tmp_path, client)
+    assert run.phase == "failed" and "exceeds the maximum" in run.error
+    assert client.deleted == [("file", "file-1"), ("file", "file-2")]
+    assert client.jobs_created == 0
+
+
+def test_an_interrupted_launch_is_adopted_not_relaunched(tmp_path):
+    client = FakeClient(interrupt_launch=True)
+    with pytest.raises(KeyboardInterrupt):
+        launch(tmp_path, client)
+    flow, _ = make_flow(tmp_path, client)
+    run = flow.registry.in_flight()
+    assert run.phase == "uploading"
+    assert flow.adopt_launched_job(run)
+    assert (run.phase, run.job_id) == ("training", "ft-1")
+    assert on_disk(tmp_path).in_flight().job_id == "ft-1"
+    assert flow.drive(run).phase == "done"
+    assert client.jobs_created == 1
+
+
+def test_jobs_already_recorded_are_never_adopted(tmp_path):
+    client = FakeClient()
+    finish(tmp_path, client)  # job ft-1, trained on file-1
+    with pytest.raises(KeyboardInterrupt):
+        # A fresh fake numbers uploads from file-1 again, as Together's
+        # deduplication does for identical bytes.
+        launch(tmp_path, FakeClient(interrupt_wait=True), config=TrainConfig(epochs=2))
+    flow, _ = make_flow(tmp_path, client)
+    run = flow.registry.in_flight()
+    assert run.training_file_id == "file-1"
+    assert not flow.adopt_launched_job(run)
+
+
+def test_cancel_after_an_interrupted_launch_cancels_the_job(tmp_path):
+    client = FakeClient(interrupt_launch=True, statuses=("running",))
+    with pytest.raises(KeyboardInterrupt):
+        launch(tmp_path, client)
+    flow, _ = make_flow(tmp_path, client)
+    run = flow.cancel(flow.registry.in_flight())
+    assert client.cancelled == ["ft-1"]
+    assert run.phase == "cancelled"
+
+
+def test_cancel_abandons_a_stuck_download(tmp_path):
+    client = FakeClient(download_failures=99)
+    flow, run, _ = finish(tmp_path, client)
+    assert run.phase == "downloading"
+    flow.cancel(run)
+    assert run.phase == "cancelled" and "download abandoned" in run.error
+    assert client.deleted == [
+        ("file", "file-1"),
+        ("file", "file-2"),
+        ("model", "ml-model"),
+        ("model", "ml-adapter"),
+        ("job", "ft-1"),
+    ]
+    assert on_disk(tmp_path).in_flight() is None
+
+
+def test_cancel_with_keep_remote_keeps_the_model_of_a_stuck_download(tmp_path):
+    client = FakeClient(download_failures=99)
+    flow, run, _ = finish(tmp_path, client)
+    flow.cancel(run, keep_remote=True)
+    assert run.phase == "cancelled"
+    assert client.deleted == [("file", "file-1"), ("file", "file-2")]
+    assert run.remote["kept_reason"] == "--keep-remote"

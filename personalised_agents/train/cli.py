@@ -43,7 +43,8 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     parser.add_argument(
         "--keep-remote",
         action="store_true",
-        help="keep the trained model on Together after downloading it",
+        help="keep the trained model on Together after downloading it "
+        "(or when --cancel abandons a download that keeps failing)",
     )
     parser.add_argument(
         "--force",
@@ -114,12 +115,13 @@ def _dispatch(args: argparse.Namespace, config: Config, flow: Flow) -> int:
         if current is None:
             print("No run is in flight; nothing to cancel.")
             return 0
-        return _finish(flow.cancel(current))
+        return _finish(flow.cancel(current, keep_remote=args.keep_remote))
 
     dataset_path = Path(args.dataset or config.synthesize.dataset_path)
-    if current is not None and current.phase == "uploading":
+    if current is not None and current.phase == "uploading" and not flow.adopt_launched_job(current):
         flow.abandon_upload(current)
-    elif current is not None:
+        current = None
+    if current is not None:
         print(f"Resuming run {current.run_id} ({current.phase}).")
         if dataset_path.exists():
             digest = hashlib.sha256(dataset_path.read_bytes()).hexdigest()
@@ -211,6 +213,13 @@ def _status(flow: Flow) -> int:
             print(f"    error: {item.error}")
         if item.remote.get("kept_reason"):
             print(f"    kept on Together: {item.remote['kept_reason']}")
+        if item.phase == "uploading":
+            for file_id in (item.training_file_id, item.validation_file_id):
+                if file_id:
+                    print(
+                        f"    STILL ON TOGETHER: file {file_id} (upload interrupted; "
+                        "`train` or `train --cancel` deletes it)"
+                    )
         for pending in item.remote["pending_deletions"]:
             print(f"    STILL ON TOGETHER: {pending['kind']} {pending['id']} (deletion pending)")
     current = registry.in_flight()

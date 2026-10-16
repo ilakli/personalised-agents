@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Callable
 
 from personalised_agents.config import TrainConfig
-from personalised_agents.together_client import FineTuneClient, UploadRejected
+from personalised_agents.together_client import FineTuneClient, LaunchRejected, UploadRejected
 from personalised_agents.train.dataset import Dataset, Estimate, write_rows
 from personalised_agents.train.runs import (
     TERMINAL,
@@ -111,21 +111,43 @@ class Flow:
             self._end(run, "failed", f"Together rejected the upload: {rejected}")
             return run
 
-        run.job_id = self.client.create_job(
-            training_file=run.training_file_id,
-            validation_file=run.validation_file_id,
-            model=self.config.base_model,
-            n_epochs=self.config.epochs,
-            learning_rate=self.config.learning_rate,
-            lora_r=self.config.lora_r,
-            lora_alpha=self.config.lora_alpha,
-            n_evals=self.config.n_evals,
-            suffix=SUFFIX,
-        )
+        try:
+            run.job_id = self.client.create_job(
+                training_file=run.training_file_id,
+                validation_file=run.validation_file_id,
+                model=self.config.base_model,
+                n_epochs=self.config.epochs,
+                learning_rate=self.config.learning_rate,
+                lora_r=self.config.lora_r,
+                lora_alpha=self.config.lora_alpha,
+                n_evals=self.config.n_evals,
+                suffix=SUFFIX,
+            )
+        except LaunchRejected as rejected:
+            self._end(run, "failed", f"Together refused to launch the job: {rejected}")
+            return run
         run.phase = "training"
         self.save()
         self.out(f"Launched job {run.job_id} (run {run.run_id}).")
         return run
+
+    def adopt_launched_job(self, run: Run) -> bool:
+        """An interrupted launch may still have reached Together. Look for its
+        job before treating the upload as abandoned, so a re-run reattaches
+        instead of launching (and billing) a second job."""
+        if not run.training_file_id:
+            return False
+        # Together deduplicates identical uploads, so an earlier run's job can
+        # share this file id; never adopt a job another run already records.
+        recorded = {other.job_id for other in self.registry.runs if other.job_id}
+        jobs = [job for job in self.client.find_jobs(run.training_file_id) if job not in recorded]
+        if not jobs:
+            return False
+        run.job_id = jobs[0]
+        run.phase = "training"
+        self.save()
+        self.out(f"Job {run.job_id} was launched before the interruption; reattaching.")
+        return True
 
     def abandon_upload(self, run: Run) -> None:
         self.out(f"Run {run.run_id} was interrupted before launch; deleting its partial uploads.")
@@ -146,16 +168,32 @@ class Flow:
                 self._clean(run)
         return run
 
-    def cancel(self, run: Run) -> Run:
-        if run.phase == "uploading":
+    def cancel(self, run: Run, *, keep_remote: bool = False) -> Run:
+        if run.phase == "uploading" and not self.adopt_launched_job(run):
             self._end(run, "cancelled", "cancelled before launch")
             return run
         if run.phase == "training":
             self.client.cancel(run.job_id)
             self.out(f"Cancellation requested for job {run.job_id}.")
+        elif run.phase == "downloading":
+            self._abandon_download(run, keep_remote=keep_remote or run.keep_remote)
+            return run
         else:
             self.out(f"Run {run.run_id} has finished training; nothing to cancel, finishing it.")
         return self.drive(run)
+
+    def _abandon_download(self, run: Run, *, keep_remote: bool) -> None:
+        """The way out of a download that keeps failing. The uploaded files
+        went when training completed; the model goes too unless kept."""
+        run.phase = "cancelled"
+        run.error = f"download abandoned ({run.error})" if run.error else "download abandoned"
+        if keep_remote:
+            run.remote["kept_reason"] = "--keep-remote"
+        else:
+            self._schedule(run, self._model_deletions(run))
+        self.save()
+        self.out(f"Run {run.run_id} cancelled: {run.error}")
+        self.retry_deletions(run)
 
     def _poll(self, run: Run) -> None:
         while True:
@@ -170,8 +208,12 @@ class Flow:
             run.model_object_id = state.model_object_id or run.model_object_id
             run.adapter_object_id = state.adapter_object_id or run.adapter_object_id
             if state.status == "completed":
+                # Training is over: the uploaded files are no longer needed,
+                # even if the download then keeps failing.
                 run.phase = "downloading"
+                self._schedule(run, self._file_deletions(run))
                 self.save()
+                self.retry_deletions(run)
                 return
             if state.status == "cancelled":
                 self._end(run, "cancelled", "cancelled on Together")
@@ -194,7 +236,7 @@ class Flow:
             self.out(f"Download failed ({error}). The model stays on Together; re-run `train` to retry.")
             return False
         run.error = None
-        deletions = self._file_deletions(run)
+        deletions: list[dict] = []
         found = find_adapter(dest)
         if found is not None:
             run.adapter_path = str(found)
@@ -250,9 +292,11 @@ class Flow:
     # -- ending and deleting -------------------------------------------------
 
     def _end(self, run: Run, phase: str, message: str) -> None:
+        """Fail or cancel a run before it completed: delete the uploaded files,
+        and the job record (and any model it made) if it got that far."""
         run.phase = phase
         run.error = message
-        self._schedule(run, self._file_deletions(run))
+        self._schedule(run, self._file_deletions(run) + self._model_deletions(run))
         self.save()
         self.out(f"Run {run.run_id} {phase}: {message}")
         self.retry_deletions(run)

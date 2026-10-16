@@ -38,6 +38,10 @@ class RemoteUnavailable(RuntimeError):
     """Together could not be reached after retries."""
 
 
+class LaunchRejected(RuntimeError):
+    """Together refused to create the job, so nothing was launched or billed."""
+
+
 @dataclass(frozen=True)
 class JobState:
     status: str
@@ -71,6 +75,8 @@ class FineTuneClient(Protocol):
         n_evals: int,
         suffix: str,
     ) -> str: ...
+
+    def find_jobs(self, training_file: str) -> list[str]: ...
 
     def job(self, job_id: str) -> JobState: ...
 
@@ -121,12 +127,15 @@ class TogetherFineTuneClient:
         transient: tuple[type[BaseException], ...] | None = None,
         not_found: tuple[type[BaseException], ...] | None = None,
         rejected: tuple[type[BaseException], ...] | None = None,
+        launch_rejected: tuple[type[BaseException], ...] | None = None,
     ) -> None:
         if sdk is None:
             require_env("TOGETHER_API_KEY")
             import together
 
-            sdk = together.Together()
+            # The SDK's own retries would re-send a timed-out POST: for
+            # fine_tuning.create, a second billed job. _call retries instead.
+            sdk = together.Together(max_retries=0)
             transient = transient or (
                 together.APIConnectionError,
                 together.APITimeoutError,
@@ -135,12 +144,23 @@ class TogetherFineTuneClient:
             )
             not_found = not_found or (together.NotFoundError,)
             rejected = rejected or (together.FileTypeError,)
+            # Definite refusals: create checks settings client-side (ValueError)
+            # and the API answers 4xx before any job exists.
+            launch_rejected = launch_rejected or (
+                ValueError,
+                together.BadRequestError,
+                together.UnprocessableEntityError,
+                together.NotFoundError,
+                together.PermissionDeniedError,
+                together.AuthenticationError,
+            )
         self._sdk = sdk
         self._poll_seconds = poll_seconds
         self._sleep = sleep
         self._transient = transient or ()
         self._not_found = not_found or ()
         self._rejected = rejected or ()
+        self._launch_rejected = launch_rejected or ()
 
     def _call(self, fn: Callable[[], Any], *, retry: bool = True) -> Any:
         attempts = ATTEMPTS if retry else 1
@@ -202,8 +222,17 @@ class TogetherFineTuneClient:
             kwargs["validation_file"] = validation_file
             kwargs["n_evals"] = n_evals
         # Never retried: a retry after a timeout could launch a second job.
-        response = self._call(lambda: self._sdk.fine_tuning.create(**kwargs), retry=False)
+        try:
+            response = self._call(lambda: self._sdk.fine_tuning.create(**kwargs), retry=False)
+        except self._launch_rejected as error:
+            raise LaunchRejected(str(error)) from error
         return response.id
+
+    def find_jobs(self, training_file: str) -> list[str]:
+        """Ids of the jobs launched on this training file: how an interrupted
+        launch is told apart from one that never reached Together."""
+        response = self._call(lambda: self._sdk.fine_tuning.list())
+        return [job.id for job in response.data if job.training_file == training_file]
 
     def job(self, job_id: str) -> JobState:
         response = self._call(lambda: self._sdk.fine_tuning.retrieve(job_id))

@@ -219,6 +219,7 @@ class FineTuneClient(Protocol):
                    model: str, n_epochs: int, learning_rate: float,
                    lora_r: int, lora_alpha: int, n_evals: int | None,
                    suffix: str) -> str: ...
+    def find_jobs(self, training_file: str) -> list[str]: ...  # reattach after an interrupted launch
     def job(self, job_id: str) -> JobState: ...      # status, model_object_id, error message
     def events(self, job_id: str) -> list[JobEvent]: ...
     def cancel(self, job_id: str) -> None: ...
@@ -232,7 +233,9 @@ class FineTuneClient(Protocol):
 arguments only, unused arguments omitted rather than passed as `None`). Its
 constructor calls `require_env("TOGETHER_API_KEY")` and accepts an injected
 SDK object for tests. Transient network errors are retried with backoff
-inside the client (3 attempts); a persistent failure raises.
+inside the client (3 attempts); a persistent failure raises. The SDK's own
+retries are turned off (`max_retries=0`): it would re-send a timed-out
+`create`, launching and billing a second job. `create_job` is never retried.
 
 Archive extraction uses `tarfile` with the `data` extraction filter, so an
 archive member cannot write outside `dest`.
@@ -264,10 +267,12 @@ other stages.
 | Confirmation declined | Exit 0, nothing uploaded, no run recorded |
 | Ctrl-C during upload | Next `train` deletes partial uploads, marks that run `failed`, and starts over from the confirm step |
 | Upload rejected by Together | Run `failed` with Together's reason; uploaded files deleted |
-| Job ends `error` | Run `failed` with Together's message and the last 5 events; files deleted |
-| `--cancel` | Cancel the job (or abort the upload), wait for `cancelled`, delete files; run `cancelled` |
+| Launch refused by Together (a 4xx, or the SDK's own setting checks) | Run `failed` with Together's reason; uploaded files deleted |
+| Launch interrupted or timed out (outcome unknown) | The next `train` or `--cancel` looks the job up by its training file and reattaches; it never launches a second one. The SDK's own retries are off, so a timed-out launch is never re-sent |
+| Job ends `error` | Run `failed` with Together's message and the last 5 events; files and the job record deleted |
+| `--cancel` | Cancel the job (or abort the upload, or abandon a download that keeps failing), wait for `cancelled`, delete files and the job record (and the model, unless `--keep-remote`); run `cancelled` |
 | Polling keeps failing after retries | Detach with a message; the job keeps running; state intact |
-| Download or extraction fails | Run stays `downloading`; the remote model is kept; the next `train` retries |
+| Download or extraction fails | Run stays `downloading`; the uploaded files are already deleted (training is over); the remote model is kept; the next `train` retries, `--cancel` gives up |
 | Adapter layout unexpected | Run ends `done` with `adapter_verified: false`; remote model and job kept with `kept_reason`; `current` unchanged; warning printed |
 | A deletion fails | Recorded in `pending_deletions`; retried by every later `train`/`--status` |
 | Lock held by a live process | Refuse with the holder's pid |

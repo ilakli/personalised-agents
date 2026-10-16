@@ -158,8 +158,10 @@ re-running `train` reattaches. When the job finishes, the adapter lands in
 everything uploaded is deleted from Together.
 
     --status        # list runs; retry any deletions still pending
-    --cancel        # cancel the run in flight and clean up
-    --keep-remote   # keep the trained model on Together after download
+    --cancel        # cancel the run in flight and clean up (also the way out
+                    # of a download that keeps failing)
+    --keep-remote   # keep the trained model on Together after download, or
+                    # when --cancel abandons a download
     --force         # train again on an unchanged dataset and config
     --yes           # skip the confirmation prompt
 

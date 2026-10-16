@@ -10,6 +10,7 @@ from personalised_agents.config import MissingSecretError
 from personalised_agents.together_client import (
     JobEvent,
     JobState,
+    LaunchRejected,
     RemoteUnavailable,
     TogetherFineTuneClient,
     UploadRejected,
@@ -26,6 +27,10 @@ class NotFound(Exception):
 
 
 class Rejected(Exception):
+    pass
+
+
+class Refused(Exception):
     pass
 
 
@@ -48,6 +53,7 @@ class FakeSDK:
             create=self._create,
             retrieve=self._retrieve_job,
             list_events=self._list_events,
+            list=self._list_jobs,
             cancel=lambda id: self._record("fine_tuning.cancel", id),
             delete=lambda id: self._record("fine_tuning.delete", id),
             content=self._content,
@@ -91,6 +97,15 @@ class FakeSDK:
         event = SimpleNamespace(type="job_start", message="Job started", level="info", step=None)
         return SimpleNamespace(data=[event])
 
+    def _list_jobs(self):
+        self._record("fine_tuning.list")
+        return SimpleNamespace(
+            data=[
+                SimpleNamespace(id="ft-1", training_file="file-1"),
+                SimpleNamespace(id="ft-2", training_file="file-7"),
+            ]
+        )
+
     def _content(self, **kwargs):
         self._record("fine_tuning.content", **kwargs)
         archive = self.archive
@@ -104,6 +119,7 @@ def client(sdk):
         transient=(Transient,),
         not_found=(NotFound,),
         rejected=(Rejected,),
+        launch_rejected=(Refused,),
     )
 
 
@@ -125,12 +141,35 @@ def tar_zst(members):
 
 
 ADAPTER = {"adapter_config.json": b"{}", "adapter_model.safetensors": b"weights"}
+JOB = {
+    "training_file": "file-1",
+    "validation_file": None,
+    "model": "Qwen/Qwen3.5-4B",
+    "n_epochs": 3,
+    "learning_rate": 0.0001,
+    "lora_r": 16,
+    "lora_alpha": 32,
+    "n_evals": 5,
+    "suffix": "personalised-agents",
+}
 
 
 def test_real_client_requires_the_api_key(monkeypatch):
     monkeypatch.delenv("TOGETHER_API_KEY", raising=False)
     with pytest.raises(MissingSecretError):
         TogetherFineTuneClient()
+
+
+def test_real_client_turns_off_the_sdks_own_retries(monkeypatch):
+    # The SDK retries a POST that timed out; for fine_tuning.create that would
+    # launch, and bill, a second job. The client's own retries skip create.
+    import together
+
+    seen = {}
+    monkeypatch.setenv("TOGETHER_API_KEY", "test-key")
+    monkeypatch.setattr(together, "Together", lambda **kwargs: seen.update(kwargs) or FakeSDK())
+    TogetherFineTuneClient()
+    assert seen == {"max_retries": 0}
 
 
 def test_upload_sends_a_checked_fine_tune_file(tmp_path):
@@ -241,6 +280,17 @@ def test_create_job_is_never_retried():
             suffix="personalised-agents",
         )
     assert names(sdk).count("fine_tuning.create") == 1
+
+
+def test_a_refused_launch_is_a_launch_rejection():
+    sdk = FakeSDK()
+    sdk.raise_on["fine_tuning.create"] = [Refused("lora_r exceeds the model's maximum")]
+    with pytest.raises(LaunchRejected, match="maximum"):
+        client(sdk).create_job(**JOB)
+
+
+def test_find_jobs_matches_the_training_file():
+    assert client(FakeSDK()).find_jobs("file-1") == ["ft-1"]
 
 
 def test_events_are_mapped():

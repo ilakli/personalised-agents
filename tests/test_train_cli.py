@@ -208,3 +208,45 @@ def test_losing_contact_exits_with_a_resume_hint(env, capsys):
     assert train(env, "--yes") == 1
     assert "Lost contact with Together" in capsys.readouterr().err
     assert registry(env).in_flight().phase == "training"
+
+
+def test_a_refused_launch_exits_1_and_deletes_the_files(env, capsys):
+    env.client = FakeClient(reject_launch="unsupported base model")
+    assert train(env, "--yes") == 1
+    assert "refused to launch" in capsys.readouterr().out
+    assert env.client.deleted == [("file", "file-1"), ("file", "file-2")]
+    assert registry(env).runs[0].phase == "failed"
+
+
+def test_an_interrupted_launch_reattaches_instead_of_relaunching(env, capsys):
+    env.client = FakeClient(interrupt_launch=True)
+    assert train(env, "--yes") == 130
+    assert train(env, "--yes") == 0
+    assert "reattaching" in capsys.readouterr().out
+    assert env.client.jobs_created == 1
+    assert [run.phase for run in registry(env).runs] == ["done"]
+
+
+def test_status_lists_the_files_of_an_interrupted_upload(env, capsys):
+    env.client = FakeClient(interrupt_wait=True)
+    assert train(env, "--yes") == 130
+    capsys.readouterr()
+    assert train(env, "--status") == 0
+    assert "STILL ON TOGETHER: file file-1" in capsys.readouterr().out
+
+
+def test_cancel_escapes_a_stuck_download(env):
+    env.client = FakeClient(download_failures=99)
+    assert train(env, "--yes") == 1
+    assert registry(env).in_flight().phase == "downloading"
+    assert train(env, "--cancel") == 0
+    assert registry(env).in_flight() is None
+    assert ("model", "ml-model") in env.client.deleted
+
+
+def test_cancel_with_keep_remote_keeps_a_stuck_downloads_model(env):
+    env.client = FakeClient(download_failures=99)
+    assert train(env, "--yes") == 1
+    assert train(env, "--cancel", "--keep-remote") == 0
+    assert registry(env).runs[0].phase == "cancelled"
+    assert ("model", "ml-model") not in env.client.deleted
