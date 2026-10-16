@@ -11,6 +11,7 @@ from personalised_agents.enrich import cli as enrich_cli
 from personalised_agents.export import cli as export_cli
 from personalised_agents.extract import cli as extract_cli
 from personalised_agents.synthesize import cli as synthesize_cli
+from personalised_agents.train import cli as train_cli
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -25,6 +26,7 @@ def build_parser() -> argparse.ArgumentParser:
     curate_cli.add_parser(subparsers)
     synthesize_cli.add_parser(subparsers)
     export_cli.add_parser(subparsers)
+    train_cli.add_parser(subparsers)
     return parser
 
 
