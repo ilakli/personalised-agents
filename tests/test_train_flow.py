@@ -139,3 +139,163 @@ def test_failed_deletions_stay_pending_until_retried(tmp_path):
     assert flow.retry_all_pending() == 0
     assert client.deleted == [("file", "file-1")]
     assert on_disk(tmp_path).runs[0].remote["pending_deletions"] == []
+
+
+from personalised_agents.together_client import RemoteUnavailable  # noqa: E402
+
+
+def finish(tmp_path, client, **kwargs):
+    flow, run, lines = launch(tmp_path, client, **kwargs)
+    flow.drive(run)
+    return flow, run, lines
+
+
+def test_happy_path_downloads_verifies_and_deletes_everything(tmp_path):
+    client = FakeClient(
+        events=[("training_start", "Training started"), ("epoch_complete", "Epoch 1/3 done")]
+    )
+    flow, run, lines = finish(tmp_path, client)
+    assert run.phase == "done" and run.adapter_verified
+    assert run.adapter_path == str(tmp_path / "models" / run.run_id / "adapter")
+    assert run.adapter_files == ["adapter_config.json", "adapter_model.safetensors"]
+    assert flow.registry.current == run.run_id
+    assert client.deleted == [
+        ("file", "file-1"),
+        ("file", "file-2"),
+        ("model", "ml-model"),
+        ("model", "ml-adapter"),
+        ("job", "ft-1"),
+    ]
+    saved = on_disk(tmp_path)
+    assert saved.current == run.run_id and saved.runs[0].phase == "done"
+    assert sum("Epoch 1/3 done" in line for line in lines) == 1
+
+
+def test_polling_sleeps_between_checks(tmp_path):
+    sleeps = []
+    flow, run, _ = launch(tmp_path, FakeClient(statuses=("queued", "running", "completed")))
+    flow.sleep = sleeps.append
+    flow.drive(run)
+    assert sleeps == [30, 30]
+
+
+def test_interrupted_polling_resumes_without_reprinting_events(tmp_path):
+    client = FakeClient(
+        statuses=("running", "interrupt", "completed"),
+        events=[("epoch_complete", "Epoch 1/3 done")],
+    )
+    flow, run, first_lines = launch(tmp_path, client)
+    with pytest.raises(KeyboardInterrupt):
+        flow.drive(run)
+    assert on_disk(tmp_path).in_flight().phase == "training"
+    resumed_flow, second_lines = make_flow(tmp_path, client)
+    resumed = resumed_flow.drive(resumed_flow.registry.in_flight())
+    assert resumed.phase == "done"
+    assert sum("Epoch 1/3 done" in line for line in first_lines + second_lines) == 1
+
+
+def test_losing_contact_leaves_the_run_resumable(tmp_path):
+    flow, run, _ = launch(tmp_path, FakeClient(statuses=("running", "unreachable", "completed")))
+    with pytest.raises(RemoteUnavailable):
+        flow.drive(run)
+    assert on_disk(tmp_path).in_flight().phase == "training"
+
+
+def test_job_error_fails_the_run_and_deletes_files_only(tmp_path):
+    client = FakeClient(
+        statuses=("running", "error"),
+        events=[("job_start", "started"), ("job_error", "CUDA out of memory")],
+    )
+    _, run, _ = finish(tmp_path, client)
+    assert run.phase == "failed" and "CUDA out of memory" in run.error
+    assert client.deleted == [("file", "file-1"), ("file", "file-2")]
+
+
+def test_cancel_during_training(tmp_path):
+    client = FakeClient(statuses=("running",))
+    flow, run, _ = launch(tmp_path, client)
+    flow.cancel(run)
+    assert client.cancelled == ["ft-1"]
+    assert run.phase == "cancelled"
+    assert client.deleted == [("file", "file-1"), ("file", "file-2")]
+
+
+def test_cancel_during_upload(tmp_path):
+    with pytest.raises(KeyboardInterrupt):
+        launch(tmp_path, FakeClient(interrupt_wait=True))
+    client = FakeClient()
+    flow, _ = make_flow(tmp_path, client)
+    run = flow.cancel(flow.registry.in_flight())
+    assert run.phase == "cancelled" and client.cancelled == []
+    assert client.deleted == [("file", "file-1")]
+
+
+def test_failed_download_keeps_everything_and_retries(tmp_path):
+    client = FakeClient(download_failures=1)
+    flow, run, _ = finish(tmp_path, client)
+    assert run.phase == "downloading" and "connection reset" in run.error
+    assert client.deleted == []
+    assert flow.registry.current is None
+    flow.drive(run)
+    assert run.phase == "done" and run.adapter_verified and run.error is None
+
+
+def test_unexpected_adapter_layout_keeps_the_remote_model(tmp_path):
+    client = FakeClient(adapter_files=("weights.bin",))
+    flow, run, lines = finish(tmp_path, client)
+    assert run.phase == "done" and not run.adapter_verified
+    assert flow.registry.current is None
+    assert "unexpected adapter layout" in run.remote["kept_reason"]
+    assert client.deleted == [("file", "file-1"), ("file", "file-2")]
+    assert any("WARNING" in line for line in lines)
+
+
+def test_unverified_run_does_not_replace_current(tmp_path):
+    _, first, _ = finish(tmp_path, FakeClient())
+    flow, _, _ = finish(
+        tmp_path, FakeClient(adapter_files=("weights.bin",)), config=TrainConfig(epochs=2)
+    )
+    assert flow.registry.current == first.run_id
+
+
+def test_adapter_nested_one_level_is_found(tmp_path):
+    _, run, _ = finish(tmp_path, FakeClient(adapter_subdir="checkpoint"))
+    assert run.adapter_verified
+    assert run.adapter_path.endswith("adapter/checkpoint")
+
+
+def test_keep_remote_deletes_files_but_keeps_the_model(tmp_path):
+    client = FakeClient()
+    flow, run, _ = finish(tmp_path, client, keep_remote=True)
+    assert run.phase == "done" and run.adapter_verified
+    assert client.deleted == [("file", "file-1"), ("file", "file-2")]
+    assert run.remote["kept_reason"] == "--keep-remote"
+    assert flow.registry.current == run.run_id
+
+
+def test_completed_job_without_model_ids_deletes_files_and_job(tmp_path):
+    client = FakeClient(model_ids=(None, None))
+    _, run, _ = finish(tmp_path, client)
+    assert run.phase == "done"
+    assert client.deleted == [("file", "file-1"), ("file", "file-2"), ("job", "ft-1")]
+
+
+def test_a_failed_cleanup_delete_is_retried_later(tmp_path):
+    client = FakeClient(delete_failures={"ml-model": 1})
+    flow, run, _ = finish(tmp_path, client)
+    assert run.phase == "done"
+    assert run.remote["pending_deletions"] == [{"kind": "model", "id": "ml-model"}]
+    assert flow.retry_all_pending() == 0
+    assert ("model", "ml-model") in client.deleted
+
+
+def test_cleaning_phase_resumes(tmp_path):
+    client = FakeClient()
+    flow, run, _ = launch(tmp_path, client)
+    run.phase = "cleaning"
+    run.remote["pending_deletions"] = [{"kind": "file", "id": "file-1"}]
+    flow.save()
+    resumed_flow, _ = make_flow(tmp_path, client)
+    resumed = resumed_flow.drive(resumed_flow.registry.in_flight())
+    assert resumed.phase == "done"
+    assert client.deleted == [("file", "file-1")]

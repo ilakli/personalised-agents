@@ -30,6 +30,20 @@ from personalised_agents.train.runs import (
 # Appears in the Together model name; never derived from user data.
 SUFFIX = "personalised-agents"
 
+ADAPTER_FILES = ("adapter_config.json", "adapter_model.safetensors")
+LAST_EVENTS_ON_ERROR = 5
+
+
+def find_adapter(root: Path) -> Path | None:
+    """The directory holding the PEFT adapter files: root itself or one level
+    below it (Together's archive layout is undocumented)."""
+    if not root.is_dir():
+        return None
+    for directory in [root, *sorted(p for p in root.iterdir() if p.is_dir())]:
+        if all((directory / name).is_file() for name in ADAPTER_FILES):
+            return directory
+    return None
+
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
@@ -116,6 +130,122 @@ class Flow:
     def abandon_upload(self, run: Run) -> None:
         self.out(f"Run {run.run_id} was interrupted before launch; deleting its partial uploads.")
         self._end(run, "failed", "interrupted before launch")
+
+    # -- driving a launched run --------------------------------------------
+
+    def drive(self, run: Run) -> Run:
+        """Advance a launched run until it is terminal, or until a failed
+        download leaves it at `downloading` for the next invocation."""
+        while run.phase in ("training", "downloading", "cleaning"):
+            if run.phase == "training":
+                self._poll(run)
+            elif run.phase == "downloading":
+                if not self._download(run):
+                    break
+            else:
+                self._clean(run)
+        return run
+
+    def cancel(self, run: Run) -> Run:
+        if run.phase == "uploading":
+            self._end(run, "cancelled", "cancelled before launch")
+            return run
+        if run.phase == "training":
+            self.client.cancel(run.job_id)
+            self.out(f"Cancellation requested for job {run.job_id}.")
+        else:
+            self.out(f"Run {run.run_id} has finished training; nothing to cancel, finishing it.")
+        return self.drive(run)
+
+    def _poll(self, run: Run) -> None:
+        while True:
+            state = self.client.job(run.job_id)
+            events = self.client.events(run.job_id)
+            for event in events[run.events_seen:]:
+                self.out(f"  [{event.type}] {event.message}")
+            run.events_seen = len(events)
+            if state.status != run.job_status:
+                self.out(f"Job {run.job_id}: {state.status}")
+            run.job_status = state.status
+            run.model_object_id = state.model_object_id or run.model_object_id
+            run.adapter_object_id = state.adapter_object_id or run.adapter_object_id
+            if state.status == "completed":
+                run.phase = "downloading"
+                self.save()
+                return
+            if state.status == "cancelled":
+                self._end(run, "cancelled", "cancelled on Together")
+                return
+            if state.status == "error":
+                detail = "; ".join(e.message for e in events[-LAST_EVENTS_ON_ERROR:])
+                self._end(run, "failed", f"Together reported an error: {detail or 'no details'}")
+                return
+            self.save()
+            self.sleep(self.config.poll_seconds)
+
+    def _download(self, run: Run) -> bool:
+        dest = self.models_dir / run.run_id / "adapter"
+        self.out(f"Downloading the adapter to {dest} ...")
+        try:
+            self.client.download_adapter(run.job_id, dest)
+        except Exception as error:  # noqa: BLE001 — any failure must leave the run resumable
+            run.error = f"download failed: {error}"
+            self.save()
+            self.out(f"Download failed ({error}). The model stays on Together; re-run `train` to retry.")
+            return False
+        run.error = None
+        deletions = self._file_deletions(run)
+        found = find_adapter(dest)
+        if found is not None:
+            run.adapter_path = str(found)
+            run.adapter_files = sorted(p.name for p in found.iterdir())
+            run.adapter_verified = True
+            self.registry.current = run.run_id
+            self.out(f"Adapter verified: {found}")
+            if run.keep_remote:
+                run.remote["kept_reason"] = "--keep-remote"
+            else:
+                deletions += self._model_deletions(run)
+        else:
+            listing = sorted(str(p.relative_to(dest)) for p in dest.rglob("*"))[:20]
+            run.adapter_path = str(dest)
+            run.adapter_files = listing
+            run.remote["kept_reason"] = f"unexpected adapter layout: {listing}"
+            self.out(
+                f"WARNING: expected {' and '.join(ADAPTER_FILES)} in {dest}, found {listing}. "
+                "The trained model stays on Together so nothing is lost; `current` is unchanged."
+            )
+        self._schedule(run, deletions)
+        run.phase = "cleaning"
+        self.save()
+        return True
+
+    def _model_deletions(self, run: Run) -> list[dict]:
+        items: list[dict] = []
+        for model_id in (run.model_object_id, run.adapter_object_id):
+            item = {"kind": "model", "id": model_id}
+            if model_id and item not in items:
+                items.append(item)
+        if run.job_id:
+            items.append({"kind": "job", "id": run.job_id})
+        return items
+
+    def _clean(self, run: Run) -> None:
+        remaining = self.retry_deletions(run)
+        run.phase = "done"
+        self.save()
+        if remaining:
+            self.out(
+                f"{len(remaining)} object(s) are still on Together; "
+                "`train` and `train --status` will retry deleting them."
+            )
+        elif run.remote["kept_reason"]:
+            self.out(
+                "Uploaded files deleted. The trained model stays on Together "
+                f"({run.remote['kept_reason']})."
+            )
+        else:
+            self.out("Uploaded files, the trained model and the job record are deleted from Together.")
 
     # -- ending and deleting -------------------------------------------------
 
