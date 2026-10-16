@@ -29,3 +29,11 @@ def test_readme_documents_the_intent_step():
     assert "enrich --intent" in readme
     assert "intent tab" in readme
     assert "--recluster" in readme
+
+
+def test_readme_documents_the_train_step():
+    readme = (REPO / "README.md").read_text()
+    assert "personalised-agents train" in readme
+    assert "TOGETHER_API_KEY" in readme
+    assert "--keep-remote" in readme
+    assert "data/models.json" in readme

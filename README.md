@@ -14,9 +14,12 @@ After you approve:
   synthesizing training examples, and (if you run the intent layer) intent
   narratives generated from aggregate behavioural statistics and pages you
   kept.
-- **Together AI** receives the synthesized training set (which embeds the
+- **Together AI** receives the exported training set (which embeds the
   intent narratives you kept or edited, if you generated them) for
-  fine-tuning.
+  fine-tuning — only after you confirm the upload. Once the trained adapter
+  is downloaded, `train` deletes the uploaded files, the trained model and
+  the job record from Together. No inference runs there: the model is
+  served on your machine.
 
 Your raw history, and any domain you veto, never leaves the machine. All
 personal artifacts live in `data/`, which is gitignored.
@@ -33,6 +36,7 @@ expected to be in the low tens of dollars.
 | curate | free (local) |
 | synthesize | a few dollars (Sonnet, batched) |
 | export | free (local) |
+| train | $4 — Together's per-job minimum (a ~3,000-example set costs less than that in tokens) |
 
 ## Quick start
 
@@ -135,9 +139,33 @@ Then produce the final artifacts:
 
     personalised-agents export
 
-`data/sft_dataset.jsonl` is what the train stage will upload to Together AI —
-and nothing else is. `data/preferences.jsonl` (your edit/reject signals)
-stays local.
+`data/sft_dataset.jsonl` is what `train` uploads to Together AI — and
+nothing else is. `data/preferences.jsonl` (your edit/reject signals) stays
+local.
+
+Stage 4 — train a LoRA adapter on Together AI (about $4):
+
+    export TOGETHER_API_KEY=...
+    uv run personalised-agents train
+
+`train` checks every dataset row locally, holds back 5% as a validation
+file (for a loss curve), and prints the rows, estimated tokens and cost
+before asking you to type `y`. It then uploads, launches the fine-tune
+(base model `Qwen/Qwen3.5-4B`, set in `config.yaml`), and waits — usually
+20–40 minutes. Ctrl-C is safe: the job keeps running on Together, and
+re-running `train` reattaches. When the job finishes, the adapter lands in
+`data/models/<run>/adapter/`, the run is recorded in `data/models.json`, and
+everything uploaded is deleted from Together.
+
+    --status        # list runs; retry any deletions still pending
+    --cancel        # cancel the run in flight and clean up
+    --keep-remote   # keep the trained model on Together after download
+    --force         # train again on an unchanged dataset and config
+    --yes           # skip the confirmation prompt
+
+Together no longer offers serverless LoRA inference, so the adapter runs
+locally: the evaluate stage serves it, the base model and the comparison
+arms from one quantized base on your machine.
 
 ## License
 
