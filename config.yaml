@@ -53,3 +53,25 @@ synthesize:
   synthesis_model: claude-sonnet-5
   page_char_limit: 3000
   seed: 7
+
+train:
+  # Together AI LoRA fine-tune. The adapter is downloaded and run locally
+  # (Together discontinued serverless LoRA inference).
+  base_model: Qwen/Qwen3.5-4B
+  epochs: 3
+  # Write as a decimal: PyYAML reads 1e-4 as a string.
+  learning_rate: 0.0001
+  # Set explicitly: Together's SDK changed its default rank in Sep 2026.
+  lora_r: 16
+  lora_alpha: 32
+  # Share of dataset rows uploaded as a validation file (loss curve only).
+  # 0 disables the split.
+  validation_fraction: 0.05
+  # Validation-loss checkpoints across the run.
+  n_evals: 5
+  poll_seconds: 30
+  # Prices change — check together.ai/pricing. Used only for the estimate.
+  price_per_million_tokens: 0.34
+  min_charge_usd: 4.00
+  models_path: data/models.json
+  models_dir: data/models

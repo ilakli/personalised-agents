@@ -68,10 +68,27 @@ class SynthesizeConfig:
 
 
 @dataclass(frozen=True)
+class TrainConfig:
+    base_model: str = "Qwen/Qwen3.5-4B"
+    epochs: int = 3
+    learning_rate: float = 0.0001
+    lora_r: int = 16
+    lora_alpha: int = 32
+    validation_fraction: float = 0.05
+    n_evals: int = 5
+    poll_seconds: int = 30
+    price_per_million_tokens: float = 0.34
+    min_charge_usd: float = 4.00
+    models_path: str = "data/models.json"
+    models_dir: str = "data/models"
+
+
+@dataclass(frozen=True)
 class Config:
     extract: ExtractConfig = field(default_factory=ExtractConfig)
     enrich: EnrichConfig = field(default_factory=EnrichConfig)
     synthesize: SynthesizeConfig = field(default_factory=SynthesizeConfig)
+    train: TrainConfig = field(default_factory=TrainConfig)
     raw: dict[str, Any] = field(default_factory=dict)
 
 
@@ -96,6 +113,10 @@ def _build_synthesize(section: dict[str, Any]) -> SynthesizeConfig:
     return _build_section(SynthesizeConfig, section)
 
 
+def _build_train(section: dict[str, Any]) -> TrainConfig:
+    return _build_section(TrainConfig, section)
+
+
 def load_config(path: str | Path = "config.yaml") -> Config:
     path = Path(path)
     raw: dict[str, Any] = {}
@@ -105,6 +126,7 @@ def load_config(path: str | Path = "config.yaml") -> Config:
         extract=_build_extract(raw.get("extract") or {}),
         enrich=_build_enrich(raw.get("enrich") or {}),
         synthesize=_build_synthesize(raw.get("synthesize") or {}),
+        train=_build_train(raw.get("train") or {}),
         raw=raw,
     )
 
