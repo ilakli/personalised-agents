@@ -9,6 +9,10 @@ example type; composition/why-do-I eval families; RAG arm)
 **Amended by:** `2026-10-12-train-design.md` (Stage 4: base model
 `Qwen/Qwen3.5-4B`, adapter downloaded and remote artifacts deleted; Stage 5:
 all arms served locally — Together discontinued serverless LoRA)
+**Amended by:** `2026-10-23-evaluate-benchmark-design.md` (Stage 5 part A:
+arms base / fine-tuned / cheat-sheet / GPT on Modal + OpenAI; ~120-item
+frozen set, six families; pairwise Claude judge, Bradley–Terry leaderboard;
+RAG arm dropped; human blind modes moved to plan 6b)
 
 ## Goal
 
