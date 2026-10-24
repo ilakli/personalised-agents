@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 
 from personalised_agents.config import load_config
 from personalised_agents.pipeline.status import build_status, render_text
@@ -18,6 +19,10 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
 
 
 def run(args: argparse.Namespace) -> int:
-    status = build_status(load_config(args.config))
+    try:
+        status = build_status(load_config(args.config))
+    except Exception as error:  # one line the app can show, not a traceback
+        print(f"status failed: {type(error).__name__}: {error}", file=sys.stderr)
+        return 1
     print(json.dumps(status, ensure_ascii=False) if args.json else render_text(status))
     return 0

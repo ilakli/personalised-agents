@@ -41,3 +41,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_usage(file=sys.stderr)
         return 2
     return args.func(args)
+
+
+if __name__ == "__main__":  # the curate app runs `python -m personalised_agents.cli`
+    sys.exit(main())

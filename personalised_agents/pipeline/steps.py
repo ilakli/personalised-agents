@@ -4,6 +4,7 @@ reaches a network."""
 
 from __future__ import annotations
 
+import functools
 from dataclasses import asdict, dataclass, field
 
 from personalised_agents.enrich.intent import (
@@ -13,7 +14,7 @@ from personalised_agents.enrich.intent import (
     undecided_intent,
 )
 from personalised_agents.pipeline.actions import KEY_ENV
-from personalised_agents.pipeline.snapshot import Snapshot
+from personalised_agents.pipeline.snapshot import Snapshot, UnreadableFile
 
 ACTIONABLE = ("review", "ready", "stale")
 
@@ -41,6 +42,23 @@ def _blocked(step_id: str, title: str, *needs: str, summary: str = "") -> Step:
     return Step(step_id, title, "blocked", summary=summary, blocked_by=list(needs))
 
 
+def _guarded(title: str):
+    """A step whose input file cannot be parsed is blocked on that file (the
+    Snapshot names it) instead of failing the whole status. The step id is
+    the function name without `_step`."""
+    def wrap(rule):
+        step_id = rule.__name__.removesuffix("_step")
+
+        @functools.wraps(rule)
+        def guarded(*args) -> Step:
+            try:
+                return rule(*args)
+            except UnreadableFile as error:
+                return _blocked(step_id, title, str(error))
+        return guarded
+    return wrap
+
+
 def _with_key(s: Snapshot, step_id: str, title: str, state: str, action: str, key: str,
               summary: str) -> Step:
     """A runnable step, or blocked on the API key its action needs."""
@@ -56,6 +74,7 @@ def _newer(s: Snapshot, path, than) -> bool:
 
 # -- phase 1: curate data ---------------------------------------------------------
 
+@_guarded("extract")
 def extract_step(s: Snapshot) -> Step:
     count = s.history_count
     if count is None:
@@ -64,6 +83,7 @@ def extract_step(s: Snapshot) -> Step:
     return Step("extract", "extract", "done", summary=_n(count, "visit"))
 
 
+@_guarded("domains")
 def domains_step(s: Snapshot) -> Step:
     title = "domains"
     if s.history_count is None:
@@ -82,6 +102,7 @@ def domains_step(s: Snapshot) -> Step:
                 tab="domains")
 
 
+@_guarded("corpus")
 def corpus_step(s: Snapshot) -> Step:
     title = "corpus"
     if s.kept_domains == 0:
@@ -101,6 +122,7 @@ def corpus_step(s: Snapshot) -> Step:
                 summary=f"{_n(len(pages), 'page')} · {_n(len(s.clusters), 'cluster')}")
 
 
+@_guarded("intent")
 def intent_step(s: Snapshot) -> Step:
     title = "intent"
     if not s.clusters:
@@ -128,6 +150,7 @@ def intent_step(s: Snapshot) -> Step:
     return Step("intent", title, "done", summary=f"{len(kept)} kept of {len(records)}", tab="intent")
 
 
+@_guarded("global card")
 def global_step(s: Snapshot, intent: Step) -> Step:
     title = "global card"
     if intent.state != "done":
@@ -156,6 +179,7 @@ def global_step(s: Snapshot, intent: Step) -> Step:
 
 # -- phase 2: prepare evals --------------------------------------------------------
 
+@_guarded("eval set")
 def evalset_step(s: Snapshot, global_card: Step) -> Step:
     title = "eval set"
     evalset, error = s.evalset_or_error
@@ -163,7 +187,12 @@ def evalset_step(s: Snapshot, global_card: Step) -> Step:
         return Step("evalset", title, "stale", summary="evalset.json cannot be trusted", hint=error,
                     actions=["evaluate-refreeze"])
     if evalset is not None:
-        if evalset.holdout_fraction != s.config.synthesize.holdout_fraction:
+        fraction = s.config.synthesize.holdout_fraction
+        if evalset.holdout_fraction != fraction:
+            if s.draft_holdout_fraction == fraction:  # already redrafted: re-freezing replaces the set
+                return Step("evalset", title, "review", summary="a new draft is ready to replace the frozen set",
+                            hint=f"Edit {s.eval_paths.draft} (delete or reword questions), then re-freeze it.",
+                            actions=["evaluate-refreeze"])
             return _with_key(s, "evalset", title, "stale", "evaluate-rebuild", "anthropic",
                              "synthesize.holdout_fraction changed since freezing")
         return Step("evalset", title, "done", summary=f"{_n(len(evalset.items), 'question')} frozen")
@@ -180,12 +209,14 @@ def evalset_step(s: Snapshot, global_card: Step) -> Step:
     return _with_key(s, "evalset", title, "ready", "evaluate-build", "anthropic", "not drafted yet")
 
 
+@_guarded("modal")
 def modal_step(s: Snapshot) -> Step:
     if s.modal_ready:
         return Step("modal", "modal", "done", summary="connected")
     return Step("modal", "modal", "ready", summary="not connected", actions=["modal-connect"])
 
 
+@_guarded("smoke test")
 def smoke_step(s: Snapshot) -> Step:
     title = "smoke test"
     if not s.modal_ready:
@@ -213,6 +244,7 @@ def _waiting(summary: str, run) -> str:
     return f"{summary} · {note}" if summary else note
 
 
+@_guarded("baselines")
 def baselines_step(s: Snapshot, evalset: Step) -> Step:
     title = "baselines"
     needs = []
@@ -242,12 +274,13 @@ def baselines_step(s: Snapshot, evalset: Step) -> Step:
 
 # -- phase 3: train ------------------------------------------------------------------
 
+@_guarded("synthesize")
 def synthesize_step(s: Snapshot, global_card: Step) -> Step:
     title = "synthesize"
     if global_card.state != "done":
         return _blocked("synthesize", title, "a reviewed global card")
     count = s.candidates_count
-    if count is None:
+    if not count:
         return _with_key(s, "synthesize", title, "ready", "synthesize", "anthropic", "no candidates yet")
     if _newer(s, s.intent_path, s.candidates_path):
         return _with_key(s, "synthesize", title, "stale", "synthesize", "anthropic",
@@ -255,15 +288,20 @@ def synthesize_step(s: Snapshot, global_card: Step) -> Step:
     return Step("synthesize", title, "done", summary=_n(count, "candidate"))
 
 
+@_guarded("examples")
 def examples_step(s: Snapshot, synthesize: Step) -> Step:
     if synthesize.state != "done":
         return _blocked("examples", "examples", "fresh candidates (synthesize)")
-    flagged = s.selection.counts["needs_review"]
+    selection = s.selection
+    if selection is None:
+        return _blocked("examples", "examples", "candidates (synthesize)")
+    flagged = selection.counts["needs_review"]
     if flagged:
         return Step("examples", "examples", "review", summary=f"{flagged:,} flagged to review", tab="examples")
     return Step("examples", "examples", "done", summary="nothing flagged left", tab="examples")
 
 
+@_guarded("export")
 def export_step(s: Snapshot, synthesize: Step) -> Step:
     if synthesize.state != "done":
         return _blocked("export", "export", "fresh candidates (synthesize)")
@@ -277,6 +315,7 @@ def export_step(s: Snapshot, synthesize: Step) -> Step:
     return Step("export", "export", "done", summary=_n(rows, "example"))
 
 
+@_guarded("train")
 def train_step(s: Snapshot, export: Step) -> Step:
     title = "train"
     registry, error = s.registry_or_error
@@ -299,6 +338,7 @@ def train_step(s: Snapshot, export: Step) -> Step:
 
 # -- phase 4: compare ----------------------------------------------------------------
 
+@_guarded("adapter smoke")
 def adapter_smoke_step(s: Snapshot) -> Step:
     title = "adapter smoke"
     adapter = s.adapter
@@ -314,6 +354,7 @@ def adapter_smoke_step(s: Snapshot) -> Step:
     return Step("adapter_smoke", title, "ready", summary=summary, actions=["evaluate-smoke"])
 
 
+@_guarded("fine-tuned eval")
 def finetuned_step(s: Snapshot, evalset: Step) -> Step:
     title = "fine-tuned eval"
     needs = []

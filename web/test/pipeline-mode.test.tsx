@@ -103,5 +103,6 @@ test("status error is shown", async () => {
   failPipeline = true;
   render(<App />);
   await screen.findByText(/Could not read the pipeline status/);
+  expect(screen.getByText(/status failed \(exit 1\): boom/)).toBeTruthy();
   expect(screen.getByText(/uv run personalised-agents status/)).toBeTruthy();
 });

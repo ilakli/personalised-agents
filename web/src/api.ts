@@ -5,8 +5,12 @@ async function request(path: string, init: RequestInit = {}) {
     ...init,
     headers: { "X-Curate-Token": token, ...(init.headers ?? {}) },
   });
-  if (!res.ok)
-    throw new Error(`${init.method ?? "GET"} ${path} -> ${res.status}`);
+  if (!res.ok) {
+    // Prefer the server's own message ({error}) over a bare status code.
+    const body = await res.json().catch(() => null);
+    const detail = typeof body?.error === "string" ? `: ${body.error}` : "";
+    throw new Error(`${init.method ?? "GET"} ${path} -> ${res.status}${detail}`);
+  }
   return res.json();
 }
 

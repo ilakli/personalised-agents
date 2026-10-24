@@ -88,6 +88,24 @@ describe("status provider", () => {
     await expect(provider()).rejects.toThrow(/exit 1.*KeyError: 'x'/);
   });
 
+  test("a failure reports only the last stderr line, not a traceback caret line", async () => {
+    const stderr = "Traceback (most recent call last):\n  File \"x.py\", line 1\n    json.loads(s)\n    ^^^^^^^^^^^^^\njson.decoder.JSONDecodeError: Expecting value\n";
+    const provider = makeStatusProvider({
+      python: "py", repoRoot: "/repo",
+      run: async () => ({ code: 1, stdout: "", stderr }),
+    });
+    await expect(provider()).rejects.toThrow("status failed (exit 1): json.decoder.JSONDecodeError: Expecting value");
+    await expect(provider()).rejects.not.toThrow(/\^/);
+  });
+
+  test("a status that prints nothing is a readable error", async () => {
+    const provider = makeStatusProvider({
+      python: "py", repoRoot: "/repo",
+      run: async () => ({ code: 0, stdout: "", stderr: "" }),
+    });
+    await expect(provider()).rejects.toThrow("status printed nothing (exit 0)");
+  });
+
   test("runCommand captures a real process's output and exit code", async () => {
     const result = await runCommand(
       process.execPath,

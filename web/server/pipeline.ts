@@ -36,9 +36,11 @@ export function makeStatusProvider(options: StatusOptions): () => Promise<unknow
       { cwd: options.repoRoot, env: options.env ?? process.env },
     );
     if (result.code !== 0) {
-      const tail = result.stderr.trim().split("\n").slice(-2).join(" ");
-      throw new Error(`status failed (exit ${result.code}): ${tail}`);
+      // The last line names the error; the one before it is often a traceback caret line.
+      const last = result.stderr.trim().split("\n").at(-1) ?? "";
+      throw new Error(`status failed (exit ${result.code}): ${last}`);
     }
+    if (!result.stdout.trim()) throw new Error(`status printed nothing (exit ${result.code})`);
     return JSON.parse(result.stdout);
   };
 }

@@ -5,7 +5,9 @@ something) can preset any of them: Snapshot(config, facts={...})."""
 from __future__ import annotations
 
 import hashlib
+import json
 import os
+from contextlib import contextmanager
 from datetime import datetime
 from functools import cached_property
 from pathlib import Path
@@ -29,6 +31,23 @@ from personalised_agents.export.exporter import ExportResult
 from personalised_agents.pipeline.actions import KEY_ENV
 from personalised_agents.train.dataset import estimate_cost, load_dataset, split_rows
 from personalised_agents.train.runs import Registry, RegistryError, load_registry
+
+
+class UnreadableFile(Exception):
+    """A data file that exists but cannot be parsed. The step that needs it is
+    shown blocked on it, so one torn file never takes the whole status down."""
+
+    def __init__(self, path: str | Path, error: Exception) -> None:
+        super().__init__(f"a readable {path} ({type(error).__name__}: {error})")
+
+
+@contextmanager
+def reading(path: str | Path):
+    """Re-raise a parse failure inside the block as UnreadableFile(path)."""
+    try:
+        yield
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        raise UnreadableFile(path, error) from error
 
 
 class Snapshot:
@@ -85,11 +104,13 @@ class Snapshot:
 
     @cached_property
     def domain_candidates(self) -> list[str] | None:
-        return read_candidates(self.domains_path) if self.domains_path.exists() else None
+        with reading(self.domains_path):
+            return read_candidates(self.domains_path) if self.domains_path.exists() else None
 
     @cached_property
     def decisions(self) -> dict[str, Decision]:
-        return load_effective_decisions(self.decisions_path)
+        with reading(self.decisions_path):
+            return load_effective_decisions(self.decisions_path)
 
     @cached_property
     def kept_domains(self) -> int:
@@ -97,15 +118,18 @@ class Snapshot:
 
     @cached_property
     def pages(self) -> list[PageRecord]:
-        return load_pages(self.corpus_dir / "pages")
+        with reading(self.corpus_dir / "pages"):
+            return load_pages(self.corpus_dir / "pages")
 
     @cached_property
     def clusters(self) -> list[Cluster]:
-        return load_clusters(self.clusters_path)
+        with reading(self.clusters_path):
+            return load_clusters(self.clusters_path)
 
     @cached_property
     def intent_records(self) -> list[IntentRecord]:
-        return read_intent(self.intent_path)
+        with reading(self.intent_path):
+            return read_intent(self.intent_path)
 
     @cached_property
     def intent_rejects(self) -> list[str]:
@@ -129,18 +153,33 @@ class Snapshot:
 
     @cached_property
     def build_pending(self) -> bool:
-        return pending_meta(self.eval_paths.state, "build") is not None
+        with reading(self.eval_paths.state):
+            return pending_meta(self.eval_paths.state, "build") is not None
+
+    @cached_property
+    def draft_holdout_fraction(self) -> float | None:
+        """The holdout fraction the current draft was built with; None when
+        there is no draft or its manifest cannot be read."""
+        paths = self.eval_paths
+        if not (paths.draft.exists() and paths.manifest.exists()):
+            return None
+        try:
+            return float(json.loads(paths.manifest.read_text(encoding="utf-8"))["holdout_fraction"])
+        except (ValueError, KeyError, TypeError):
+            return None
 
     @cached_property
     def smoke(self) -> dict | None:
-        return load_state(self.eval_paths.smoke) if self.eval_paths.smoke.exists() else None
+        with reading(self.eval_paths.smoke):
+            return load_state(self.eval_paths.smoke) if self.eval_paths.smoke.exists() else None
 
     @cached_property
     def run_plan(self) -> RunPlan | None:
         evalset = self.evalset
         if evalset is None or evalset.holdout_fraction != self.config.synthesize.holdout_fraction:
             return None
-        return plan_run(self.config, self.eval_paths, evalset, gpt_available=self.has_key("openai"))
+        with reading(self.eval_paths.root):  # state.json, records, the corpus, models.json
+            return plan_run(self.config, self.eval_paths, evalset, gpt_available=self.has_key("openai"))
 
     @cached_property
     def outcomes(self) -> list:
@@ -174,14 +213,16 @@ class Snapshot:
 
     @cached_property
     def selection(self) -> ExportResult | None:
-        return select_from_files(self.candidates_path, self.corpus_dir, self.decisions_path,
-                                 holdout_fraction=self.config.synthesize.holdout_fraction)
+        with reading(self.candidates_path):
+            return select_from_files(self.candidates_path, self.corpus_dir, self.decisions_path,
+                                     holdout_fraction=self.config.synthesize.holdout_fraction)
 
     @cached_property
     def latest_examples_decision(self) -> float | None:
-        stamps = [datetime.fromisoformat(d.ts).timestamp()
-                  for d in self.decisions.values() if d.mode == "examples"]
-        return max(stamps) if stamps else None
+        with reading(self.decisions_path):
+            stamps = [datetime.fromisoformat(d.ts).timestamp()
+                      for d in self.decisions.values() if d.mode == "examples"]
+            return max(stamps) if stamps else None
 
     @cached_property
     def dataset_sha(self) -> str | None:

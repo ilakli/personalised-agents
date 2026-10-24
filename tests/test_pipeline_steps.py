@@ -1,12 +1,16 @@
+import json
 import os
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from personalised_agents.enrich.clusters import Cluster, write_clusters
 from personalised_agents.enrich.intent import global_bundle, intent_id, write_intent
 from personalised_agents.evaluate.arms import AdapterInfo
 from personalised_agents.train.runs import Registry, Run
+from personalised_agents.pipeline.snapshot import UnreadableFile
 from personalised_agents.pipeline.steps import (
     Step,
     adapter_smoke_step,
@@ -343,3 +347,63 @@ def test_finetuned_steps(tmp_path):
     done = finetuned_step(snap(config, tmp_path, adapter=adapter, modal_ready=True, run_plan=fake_run(),
                                leaderboard_line="finetuned 1043 · base 1000"), EVALSET_DONE)
     assert (done.state, done.summary) == ("done", "finetuned 1043 · base 1000")
+
+
+def test_a_rebuilt_draft_after_a_holdout_change_offers_a_refreeze(tmp_path):
+    config = make_config(tmp_path)
+    eval_dir = Path(config.evaluate.eval_dir)
+    eval_dir.mkdir(parents=True)
+    (eval_dir / "draft.yaml").write_text("[]\n")
+    manifest = eval_dir / "draft.manifest.json"
+    moved = dict(evalset_or_error=(replace(EVALSET, holdout_fraction=0.25), None))
+    manifest.write_text(json.dumps({"holdout_fraction": 0.25}))
+    assert evalset_step(snap(config, tmp_path, **moved), GLOBAL_DONE).actions == ["evaluate-rebuild"]
+    manifest.write_text(json.dumps({"holdout_fraction": config.synthesize.holdout_fraction}))
+    redrafted = evalset_step(snap(config, tmp_path, **moved), GLOBAL_DONE)
+    assert (redrafted.state, redrafted.actions) == ("review", ["evaluate-refreeze"])
+    assert "draft.yaml" in redrafted.hint
+
+
+def test_an_empty_candidates_file_is_no_candidates(tmp_path):
+    config = make_config(tmp_path)
+    candidates = Path(config.synthesize.candidates_path)
+    candidates.parent.mkdir(parents=True, exist_ok=True)
+    candidates.write_text("")
+    step = synthesize_step(snap(config, tmp_path), GLOBAL_DONE)
+    assert (step.state, step.summary, step.actions) == ("ready", "no candidates yet", ["synthesize"])
+    assert examples_step(snap(config, tmp_path, selection=None), SYNTH_DONE).blocked_by == ["candidates (synthesize)"]
+
+
+UNREADABLE = [
+    ("domain_candidates", "data/review/candidate_domains.json", "{not json", "candidate_domains.json"),
+    ("domain_candidates", "data/review/candidate_domains.json", "{}", "candidate_domains.json"),
+    ("decisions", "data/decisions.jsonl", '{"item_id": "a", "mo\n', "decisions.jsonl"),
+    ("pages", "data/corpus/pages/a.json", "{not json", "pages"),
+    ("clusters", "data/corpus/clusters.json", "{not json", "clusters.json"),
+    ("intent_records", "data/corpus/intent.jsonl", '{"intent_id": "x\n', "intent.jsonl"),
+    ("build_pending", "data/eval/state.json", "{not json", "state.json"),
+    ("smoke", "data/eval/smoke.json", "{not json", "smoke.json"),
+    ("selection", "data/sft_candidates.jsonl", '{"id": "x\n', "sft_candidates.jsonl"),
+    ("latest_examples_decision", "data/decisions.jsonl",
+     json.dumps({"item_id": "e", "mode": "examples", "verdict": "keep", "ts": "Sat, 24 Oct 2026"}) + "\n",
+     "decisions.jsonl"),
+]
+
+
+@pytest.mark.parametrize("fact, relative, content, named", UNREADABLE)
+def test_an_unreadable_file_is_named_not_raised_raw(tmp_path, fact, relative, content, named):
+    config = make_config(tmp_path)
+    path = tmp_path / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+    with pytest.raises(UnreadableFile, match=named):
+        getattr(snap(config, tmp_path), fact)
+
+
+def test_an_unreadable_eval_state_blocks_the_run_plan(tmp_path):
+    config = make_config(tmp_path)
+    state = Path(config.evaluate.eval_dir) / "state.json"
+    state.parent.mkdir(parents=True)
+    state.write_text("{not json")
+    with pytest.raises(UnreadableFile, match="eval"):
+        snap(config, tmp_path, evalset_or_error=(EVALSET, None)).run_plan

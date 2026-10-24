@@ -1,5 +1,7 @@
 import json
 import socket
+import subprocess
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -103,3 +105,43 @@ def test_status_cli_prints_json(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["version"] == 1
     assert main(["status", "--config", str(tmp_path / "config.yaml")]) == 0
     assert capsys.readouterr().out.startswith("Next:")
+
+
+def test_status_runs_as_a_module(tmp_path):
+    """The curate app spawns `python -m personalised_agents.cli status --json`."""
+    make_config(tmp_path)
+    result = subprocess.run(
+        [sys.executable, "-m", "personalised_agents.cli", "status", "--json",
+         "--config", str(tmp_path / "config.yaml")],
+        cwd=tmp_path, capture_output=True, text=True, timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["next"]["action"] == "extract"
+
+
+def test_a_status_failure_is_one_line_on_stderr(tmp_path, capsys, monkeypatch):
+    make_config(tmp_path)
+
+    def broken(config):
+        raise KeyError("domains")
+
+    monkeypatch.setattr("personalised_agents.pipeline.cli.build_status", broken)
+    assert main(["status", "--config", str(tmp_path / "config.yaml"), "--json"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "status failed: KeyError: 'domains'\n"
+
+
+def test_status_blocks_the_step_whose_file_is_unreadable(tmp_path):
+    config = make_config(tmp_path)
+    write_lines(Path(config.extract.output_path), 5)
+    write_domains(config, ["docs.example.com"])
+    decisions = Path(config.enrich.decisions_path)
+    decisions.parent.mkdir(parents=True, exist_ok=True)
+    decisions.write_text('{"item_id": "a", "mo\n', encoding="utf-8")
+    status = build_status(config, environ={"ANTHROPIC_API_KEY": "k"}, home=tmp_path)
+    domains = status["phases"][0]["steps"][1]
+    assert (domains["id"], domains["state"]) == ("domains", "blocked")
+    assert "a readable" in domains["blocked_by"][0] and "decisions.jsonl" in domains["blocked_by"][0]
+    assert status["phases"][0]["summary"].startswith("domains: needs a readable")
+    assert "decisions.jsonl" in render_text(status)
