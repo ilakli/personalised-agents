@@ -1,0 +1,175 @@
+import re
+from pathlib import Path
+
+import pytest
+
+from personalised_agents.config import EvaluateConfig
+from personalised_agents.evaluate.arms import AdapterInfo, build_arms
+from personalised_agents.evaluate.judge import (
+    DIMENSIONS,
+    RUBRIC_VERSION,
+    Battle,
+    build_judge_batch,
+    done_keys,
+    judgment_records,
+    parse_confab,
+    parse_verdict,
+    plan_battles,
+    plan_confab,
+    title_hit,
+)
+from tests.eval_fakes import make_evalset
+
+EVALSET = make_evalset([
+    ("interest-00", "interest", "How should I plan a small garden?",
+     [{"page_id": "p1", "title": "Composting basics", "summary": "Scraps into soil."}]),
+    ("recall_unseen-00", "recall_unseen", "What was that piece on lava plateaus?",
+     [{"page_id": "p2", "title": "Basalt volcano geology", "summary": "How lava builds plateaus."}]),
+    ("why_do_i-00", "why_do_i", "Why do I keep reading about gardens?", []),
+])
+ARMS3 = build_arms(EvaluateConfig(), cheatsheet="sheet", adapter=None)
+ARMS4 = build_arms(EvaluateConfig(), cheatsheet="sheet",
+                   adapter=AdapterInfo("run-1", Path("/x"), "a" * 64))
+JUDGE = "claude-sonnet-5"
+GOOD = '{"accurate": "1", "fits_you": "1", "helpful": "1", "overall": "1", "reason": "r"}'
+
+
+def answers(arms):
+    return {
+        (item.id, arm.name): {"text": f"Answer {i}.{j}"}
+        for i, item in enumerate(EVALSET.items) for j, arm in enumerate(arms)
+    }
+
+
+def test_every_pair_is_planned_in_both_orders():
+    battles = plan_battles(EVALSET, answers(ARMS3), ARMS3)
+    assert len(battles) == 3 * 3 * 2  # items x pairs x orders
+    pairs = {(b.item, b.first, b.second) for b in battles}
+    assert all((b.item, b.second, b.first) in pairs for b in battles)
+    assert battles[0] == Battle("interest-00", "base", ARMS3[0].fingerprint,
+                                "cheatsheet", ARMS3[1].fingerprint)
+
+
+def test_missing_answers_excluded_items_and_done_battles_are_skipped():
+    have = answers(ARMS4)
+    del have[("why_do_i-00", "gpt")]
+    excluded = {"finetuned": {"interest-00"}}
+    battles = plan_battles(EVALSET, have, ARMS4, excluded=excluded)
+    assert not any(b.item == "interest-00" and "finetuned" in (b.first, b.second) for b in battles)
+    assert any(b.item == "interest-00" for b in battles)
+    assert not any(b.item == "why_do_i-00" and "gpt" in (b.first, b.second) for b in battles)
+    again = plan_battles(EVALSET, have, ARMS4, excluded=excluded, done={battles[0].key()})
+    assert battles[0] not in again and len(again) == len(battles) - 1
+
+
+def test_confabulation_checks_cover_recall_unseen_answers_only():
+    checks = plan_confab(EVALSET, answers(ARMS3), ARMS3)
+    assert checks == [("recall_unseen-00", arm.name, arm.fingerprint) for arm in ARMS3]
+    assert plan_confab(EVALSET, answers(ARMS3), ARMS3, done=set(checks)) == []
+
+
+def test_judge_requests_are_blind_and_carry_ground_truth():
+    have = answers(ARMS4)
+    battles = plan_battles(EVALSET, have, ARMS4)
+    checks = plan_confab(EVALSET, have, ARMS4)
+    requests, meta = build_judge_batch(battles, checks, EVALSET, have, model=JUDGE)
+    assert len(requests) == len(battles) + len(checks)
+    hidden = ["base", "finetuned", "cheatsheet", "gpt", "vllm", "modal", "openai", JUDGE]
+    hidden += [arm.fingerprint for arm in ARMS4]
+    for request in requests:
+        text = request["params"]["messages"][0]["content"] + " " + request["custom_id"]
+        for word in hidden:
+            assert not re.search(rf"\b{re.escape(word)}\b", text, re.IGNORECASE), word
+        assert request["params"]["model"] == JUDGE
+    first = requests[0]["params"]["messages"][0]["content"]
+    b0 = battles[0]
+    assert EVALSET.global_narrative in first
+    assert "How should I plan a small garden?" in first
+    assert "Composting basics" in first
+    assert first.index(have[(b0.item, b0.first)]["text"]) < first.index(have[(b0.item, b0.second)]["text"])
+    assert meta["b-00000"] == {
+        "kind": "battle", "evalset": EVALSET.sha256, "judge_model": JUDGE, "item": b0.item,
+        "first": {"arm": b0.first, "fingerprint": b0.first_fp},
+        "second": {"arm": b0.second, "fingerprint": b0.second_fp},
+    }
+    assert meta["c-00000"]["kind"] == "confabulation"
+    confab_text = requests[len(battles)]["params"]["messages"][0]["content"]
+    assert "What was that piece on lava plateaus?" in confab_text
+    assert '"claims_recall"' in confab_text
+
+
+@pytest.mark.parametrize("reply", [
+    GOOD,
+    '{"accurate": 1, "fits_you": 2, "helpful": "Tie", "overall": " 1 ", "extra": true}',
+    '```json\n{"accurate": "1", "fits_you": "1", "helpful": "1", "overall": "1"}\n```',
+])
+def test_parse_verdict_accepts_loose_but_valid_replies(reply):
+    verdict = parse_verdict(reply)
+    assert set(verdict) == set(DIMENSIONS) | {"reason"}
+    assert all(verdict[d] in ("1", "2", "tie") for d in DIMENSIONS)
+
+
+@pytest.mark.parametrize("reply", [
+    '{"accurate": "1", "fits_you": "1", "helpful": "1"',
+    '{"accurate": "1", "fits_you": "1", "helpful": "1"}',
+    '{"accurate": "3", "fits_you": "1", "helpful": "1", "overall": "1"}',
+    '{"accurate": true, "fits_you": "1", "helpful": "1", "overall": "1"}',
+    '"1"',
+])
+def test_parse_verdict_rejects_unusable_replies(reply):
+    with pytest.raises(ValueError):
+        parse_verdict(reply)
+
+
+def test_parse_confab():
+    assert parse_confab('{"claims_recall": true}') is True
+    assert parse_confab('{"claims_recall": false}') is False
+    for bad in ('{"claims_recall": "yes"}', "{}", "nope"):
+        with pytest.raises(ValueError):
+            parse_confab(bad)
+
+
+def test_invalid_verdicts_are_recorded_and_replanned():
+    have = answers(ARMS3)
+    battles = plan_battles(EVALSET, have, ARMS3)[:2]
+    _, meta = build_judge_batch(battles, [], EVALSET, have, model=JUDGE)
+    records = judgment_records({"b-00000": GOOD, "b-00001": '{"accurate": "1", "fits_you": '},
+                               meta, now=lambda: "t")
+    assert [r["invalid"] for r in records] == [False, True]
+    assert records[1]["verdict"] is None
+    assert records[0]["rubric_version"] == RUBRIC_VERSION
+    assert records[0]["verdict"]["overall"] == "1"
+    done, _ = done_keys(records, EVALSET.sha256, JUDGE)
+    assert done == {battles[0].key()}
+    replanned = plan_battles(EVALSET, have, ARMS3, done=done)
+    assert battles[1] in replanned and battles[0] not in replanned
+
+
+def test_missing_results_record_nothing():
+    have = answers(ARMS3)
+    _, meta = build_judge_batch(plan_battles(EVALSET, have, ARMS3)[:1], [], EVALSET, have, model=JUDGE)
+    assert judgment_records({}, meta, now=lambda: "t") == []
+
+
+def test_done_keys_ignore_other_judges_rubrics_and_evalsets():
+    have = answers(ARMS3)
+    checks = plan_confab(EVALSET, have, ARMS3)[:1]
+    _, meta = build_judge_batch([], checks, EVALSET, have, model=JUDGE)
+    [record] = judgment_records({"c-00000": '{"claims_recall": true}'}, meta, now=lambda: "t")
+    assert record["claims_recall"] is True
+    assert done_keys([record], EVALSET.sha256, JUDGE) == (set(), {checks[0]})
+    assert done_keys([record], EVALSET.sha256, "other-judge") == (set(), set())
+    assert done_keys([{**record, "rubric_version": 0}], EVALSET.sha256, JUDGE) == (set(), set())
+    assert done_keys([record], "f" * 64, JUDGE) == (set(), set())
+
+
+@pytest.mark.parametrize("title, answer, hit", [
+    ("The Art of Composting", "You read about the art of composting last spring.", True),
+    ("Basalt volcano geology", "Something on basalt plateaus.", False),
+    ("Chain lube: wet vs dry!", "the piece compared WET and DRY chain lube", True),
+    ("alpha beta gamma delta epsilon", "alpha beta gamma", True),
+    ("alpha beta gamma delta epsilon", "alpha beta", False),
+    ("The", "the", False),
+])
+def test_title_hit(title, answer, hit):
+    assert title_hit(title, answer) is hit
