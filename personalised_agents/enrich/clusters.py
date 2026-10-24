@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
 
+from personalised_agents.claude_batch import NO_THINKING
 from personalised_agents.enrich.fetch import PageRecord
 
 LABEL_PROMPT = """These web pages were grouped together as one browsing
@@ -67,6 +68,7 @@ def build_label_requests(
                 "params": {
                     "model": model,
                     "max_tokens": 64,
+                    "thinking": NO_THINKING,
                     "messages": [
                         {"role": "user", "content": LABEL_PROMPT.format(listing=listing)}
                     ],

@@ -10,6 +10,7 @@ import json
 import random
 from typing import Sequence
 
+from personalised_agents.claude_batch import NO_THINKING
 from personalised_agents.config import SynthesizeConfig
 from personalised_agents.enrich.fetch import PageRecord
 from personalised_agents.synthesize.inputs import CorpusBundle
@@ -153,6 +154,7 @@ def _request(custom_id: str, model: str, content: str) -> dict:
         "params": {
             "model": model,
             "max_tokens": 2048,
+            "thinking": NO_THINKING,
             "messages": [{"role": "user", "content": content}],
         },
     }

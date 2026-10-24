@@ -7,6 +7,8 @@ from __future__ import annotations
 import json
 from typing import Sequence
 
+from personalised_agents.claude_batch import NO_THINKING
+
 REPLY_SHAPE = (
     'Reply with ONLY a JSON object of this exact shape, no prose, no markdown '
     'fences unless you must: {"active": true, "since": "2026-03", "stage": '
@@ -78,6 +80,7 @@ def build_cluster_requests(bundles: Sequence[dict], *, model: str) -> list[dict]
                 "params": {
                     "model": model,
                     "max_tokens": 1024,
+                    "thinking": NO_THINKING,
                     "messages": [{"role": "user", "content": content}],
                 },
             }
@@ -92,6 +95,7 @@ def build_global_request(narratives: Sequence[str], *, model: str) -> dict:
         "params": {
             "model": model,
             "max_tokens": 1024,
+            "thinking": NO_THINKING,
             "messages": [
                 {"role": "user", "content": GLOBAL_PROMPT.format(reply_shape=REPLY_SHAPE, notes=notes)}
             ],

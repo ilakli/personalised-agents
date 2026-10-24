@@ -12,6 +12,7 @@ from typing import Callable, Iterable, Mapping, Sequence
 
 from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
 
+from personalised_agents.claude_batch import NO_THINKING
 from personalised_agents.evaluate.arms import ARMS, Arm
 from personalised_agents.evaluate.evalset import EvalItem, Evalset, parse_json_reply
 
@@ -158,6 +159,7 @@ def _request(custom_id: str, model: str, content: str) -> dict:
         "params": {
             "model": model,
             "max_tokens": JUDGE_MAX_TOKENS,
+            "thinking": NO_THINKING,
             "messages": [{"role": "user", "content": content}],
         },
     }

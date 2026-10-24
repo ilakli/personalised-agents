@@ -12,6 +12,11 @@ from typing import Any, Protocol
 
 from personalised_agents.config import require_env
 
+# Every request disables extended thinking. Sonnet 5 / Opus 5 think by default
+# on long prompts and the thinking counts against max_tokens, which truncated
+# short, strictly formatted replies (see tests/test_claude_requests.py).
+NO_THINKING = {"type": "disabled"}
+
 
 def _get(obj: Any, name: str, default: Any = None) -> Any:
     if isinstance(obj, dict):

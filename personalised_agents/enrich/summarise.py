@@ -8,6 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Sequence
 
+from personalised_agents.claude_batch import NO_THINKING
 from personalised_agents.enrich.fetch import PageRecord, write_page
 
 PROMPT = """Summarise this web page in 3-5 sentences for a personal reading
@@ -40,6 +41,7 @@ def build_summary_requests(
                 "params": {
                     "model": model,
                     "max_tokens": 512,
+                    "thinking": NO_THINKING,
                     "messages": [{"role": "user", "content": content}],
                 },
             }

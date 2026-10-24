@@ -13,6 +13,7 @@ from typing import Sequence
 
 import yaml
 
+from personalised_agents.claude_batch import NO_THINKING
 from personalised_agents.curate.store import item_id
 from personalised_agents.enrich.fetch import PageRecord
 from personalised_agents.evaluate.sources import FAMILIES, EvalInputs, SourceSpec, distinct_unseen
@@ -131,6 +132,7 @@ def build_generation_requests(
             "params": {
                 "model": model,
                 "max_tokens": GENERATION_MAX_TOKENS,
+                "thinking": NO_THINKING,
                 "messages": [{"role": "user", "content": generation_prompt(spec, inputs)}],
             },
         }
