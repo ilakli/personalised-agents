@@ -152,3 +152,89 @@ def global_step(s: Snapshot, intent: Step) -> Step:
         return Step("global", title, "review", summary="rejected — edit it in the intent tab instead",
                     tab="intent")
     return Step("global", title, "done", summary="reviewed", tab="intent")
+
+
+# -- phase 2: prepare evals --------------------------------------------------------
+
+def evalset_step(s: Snapshot, global_card: Step) -> Step:
+    title = "eval set"
+    evalset, error = s.evalset_or_error
+    if error:
+        return Step("evalset", title, "stale", summary="evalset.json cannot be trusted", hint=error,
+                    actions=["evaluate-refreeze"])
+    if evalset is not None:
+        if evalset.holdout_fraction != s.config.synthesize.holdout_fraction:
+            return _with_key(s, "evalset", title, "stale", "evaluate-rebuild", "anthropic",
+                             "synthesize.holdout_fraction changed since freezing")
+        return Step("evalset", title, "done", summary=f"{_n(len(evalset.items), 'question')} frozen")
+    if s.build_pending:
+        return _with_key(s, "evalset", title, "ready", "evaluate-build", "anthropic",
+                         "a drafting batch is waiting to be collected")
+    paths = s.eval_paths
+    if paths.draft.exists() and paths.manifest.exists():
+        return Step("evalset", title, "review", summary="the draft is ready for your edits",
+                    hint=f"Edit {paths.draft} (delete or reword questions), then freeze it.",
+                    actions=["evaluate-freeze"])
+    if global_card.state != "done":
+        return _blocked("evalset", title, "a reviewed global card")
+    return _with_key(s, "evalset", title, "ready", "evaluate-build", "anthropic", "not drafted yet")
+
+
+def modal_step(s: Snapshot) -> Step:
+    if s.modal_ready:
+        return Step("modal", "modal", "done", summary="connected")
+    return Step("modal", "modal", "ready", summary="not connected", actions=["modal-connect"])
+
+
+def smoke_step(s: Snapshot) -> Step:
+    title = "smoke test"
+    if not s.modal_ready:
+        return _blocked("smoke", title, "Modal (connect it)")
+    smoke = s.smoke
+    if smoke and smoke.get("passed"):
+        return Step("smoke", title, "done", summary="passed")
+    return Step("smoke", title, "ready", summary="the last run failed" if smoke else "not run yet",
+                actions=["evaluate-smoke"])
+
+
+def _to_go(missing: int, judgements: int) -> str:
+    parts = []
+    if missing:
+        parts.append(_n(missing, "answer"))
+    if judgements:
+        parts.append(_n(judgements, "judgement"))
+    return " and ".join(parts) + " to go" if parts else ""
+
+
+def _waiting(summary: str, run) -> str:
+    if not run.pending_judge:
+        return summary
+    note = "a judge batch is waiting to be collected"
+    return f"{summary} · {note}" if summary else note
+
+
+def baselines_step(s: Snapshot, evalset: Step) -> Step:
+    title = "baselines"
+    needs = []
+    if evalset.state != "done":
+        needs.append("a frozen eval set")
+    if not s.modal_ready:
+        needs.append("Modal (connect it)")
+    if needs:
+        return _blocked("baselines", title, *needs)
+    run = s.run_plan
+    names = {"base", "cheatsheet"} | ({"gpt"} if s.has_key("openai") else set())
+    missing = sum(len(run.plan.get(name, [])) for name in names)
+    judgements = (sum(1 for b in run.battles if b.first in names and b.second in names)
+                  + sum(1 for c in run.checks if c[1] in names))
+    if missing or judgements or run.pending_judge:
+        return _with_key(s, "baselines", title, "ready", "evaluate-run", "anthropic",
+                         _waiting(_to_go(missing, judgements), run))
+    check = s.pretraining
+    if check is None:
+        return Step("baselines", title, "done", summary="judged")
+    ok, message = check
+    if ok:
+        return Step("baselines", title, "done", summary="pre-training check: OK", hint=message)
+    return Step("baselines", title, "review", summary="pre-training check: WARNING",
+                hint=f"{message} See {s.eval_paths.report}.")

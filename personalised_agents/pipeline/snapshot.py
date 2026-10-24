@@ -16,7 +16,11 @@ from personalised_agents.enrich.fetch import PageRecord, load_pages
 from personalised_agents.enrich.gate import read_candidates
 from personalised_agents.enrich.intent import IntentRecord, read_intent
 from personalised_agents.evaluate.backends import modal_configured
-from personalised_agents.evaluate.store import EvalPaths, read_records
+from personalised_agents.evaluate.batches import pending_meta
+from personalised_agents.evaluate.evalset import Evalset, EvalsetError, load_evalset
+from personalised_agents.evaluate.planning import RunPlan, plan_run
+from personalised_agents.evaluate.report import leaderboard, pretraining_check, reconcile
+from personalised_agents.evaluate.store import EvalPaths, load_state, read_records
 from personalised_agents.pipeline.actions import KEY_ENV
 
 
@@ -100,3 +104,57 @@ class Snapshot:
     def intent_rejects(self) -> list[str]:
         """Custom ids that failed validation in the last enrich --intent run."""
         return [str(r.get("custom_id", "")) for r in read_records(self.corpus_dir / "intent_rejects.jsonl")]
+
+    # -- phase 2 -------------------------------------------------------------
+
+    @cached_property
+    def evalset_or_error(self) -> tuple[Evalset | None, str | None]:
+        try:
+            return load_evalset(self.eval_paths.evalset), None
+        except FileNotFoundError:
+            return None, None
+        except EvalsetError as error:
+            return None, str(error)
+
+    @property
+    def evalset(self) -> Evalset | None:
+        return self.evalset_or_error[0]
+
+    @cached_property
+    def build_pending(self) -> bool:
+        return pending_meta(self.eval_paths.state, "build") is not None
+
+    @cached_property
+    def smoke(self) -> dict | None:
+        return load_state(self.eval_paths.smoke) if self.eval_paths.smoke.exists() else None
+
+    @cached_property
+    def run_plan(self) -> RunPlan | None:
+        evalset = self.evalset
+        if evalset is None or evalset.holdout_fraction != self.config.synthesize.holdout_fraction:
+            return None
+        return plan_run(self.config, self.eval_paths, evalset, gpt_available=self.has_key("openai"))
+
+    @cached_property
+    def outcomes(self) -> list:
+        run = self.run_plan
+        if run is None:
+            return []
+        return reconcile(run.evalset, read_records(self.eval_paths.judgments), run.ctx.arms,
+                         judge_model=self.config.evaluate.judge_model, excluded=run.ctx.excluded)
+
+    @cached_property
+    def pretraining(self) -> tuple[bool, str] | None:
+        return pretraining_check(self.outcomes, seed=self.config.evaluate.seed)
+
+    @cached_property
+    def leaderboard_line(self) -> str | None:
+        run = self.run_plan
+        if run is None:
+            return None
+        outcomes = self.outcomes
+        present = [arm.name for arm in run.ctx.arms if any(arm.name in (o.a, o.b) for o in outcomes)]
+        if len(present) < 2:
+            return None
+        board = leaderboard(outcomes, present)
+        return " · ".join(f"{name} {board[name]:.0f}" for name in sorted(present, key=lambda n: -board[n]))

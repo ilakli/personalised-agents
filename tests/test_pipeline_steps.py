@@ -1,16 +1,22 @@
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 from personalised_agents.enrich.clusters import Cluster, write_clusters
 from personalised_agents.enrich.intent import global_bundle, intent_id, write_intent
 from personalised_agents.pipeline.steps import (
     Step,
+    baselines_step,
     corpus_step,
     domains_step,
+    evalset_step,
     extract_step,
     global_step,
     intent_step,
+    modal_step,
+    smoke_step,
 )
-from tests.eval_fakes import page
+from tests.eval_fakes import make_evalset, page
 from tests.pipeline_fakes import (
     cluster_record,
     decision,
@@ -127,3 +133,86 @@ def test_global_card_steps(tmp_path):
     old = global_step(snap(config, tmp_path, intent_records=[*records, global_record("0" * 64)],
                            decisions=keep), intent_done)
     assert (old.state, old.actions) == ("stale", ["enrich-intent"])
+
+
+# -- phase 2: prepare evals -------------------------------------------------------
+
+GLOBAL_DONE = Step("global", "global card", "done")
+EVALSET_DONE = Step("evalset", "eval set", "done")
+EVALSET = make_evalset([(f"interest-0{i}", "interest", f"Q{i}?", []) for i in range(3)])
+
+
+def fake_run(plan=None, battles=(), checks=(), pending=None):
+    return SimpleNamespace(plan=plan or {}, battles=list(battles), checks=list(checks),
+                           pending_judge=pending or {})
+
+
+def battle(first, second):
+    return SimpleNamespace(first=first, second=second)
+
+
+def test_evalset_steps(tmp_path):
+    config = make_config(tmp_path)
+    nothing = dict(evalset_or_error=(None, None), build_pending=False)
+    blocked = evalset_step(snap(config, tmp_path, **nothing), Step("global", "global card", "review"))
+    assert blocked.blocked_by == ["a reviewed global card"]
+    assert evalset_step(snap(config, tmp_path, **nothing), GLOBAL_DONE).actions == ["evaluate-build"]
+    pending = evalset_step(snap(config, tmp_path, evalset_or_error=(None, None), build_pending=True),
+                           Step("global", "global card", "review"))
+    assert (pending.state, pending.actions) == ("ready", ["evaluate-build"])
+    assert "waiting to be collected" in pending.summary
+    eval_dir = Path(config.evaluate.eval_dir)
+    eval_dir.mkdir(parents=True)
+    (eval_dir / "draft.yaml").write_text("[]\n")
+    (eval_dir / "draft.manifest.json").write_text("{}\n")
+    review = evalset_step(snap(config, tmp_path, **nothing), GLOBAL_DONE)
+    assert (review.state, review.actions) == ("review", ["evaluate-freeze"])
+    assert "draft.yaml" in review.hint
+    done = evalset_step(snap(config, tmp_path, evalset_or_error=(EVALSET, None)), GLOBAL_DONE)
+    assert (done.state, done.summary) == ("done", "3 questions frozen")
+    moved = evalset_step(snap(config, tmp_path,
+                              evalset_or_error=(replace(EVALSET, holdout_fraction=0.25), None)), GLOBAL_DONE)
+    assert (moved.state, moved.actions) == ("stale", ["evaluate-rebuild"])
+
+
+def test_evalset_that_cannot_be_trusted_offers_a_refreeze(tmp_path):
+    config = make_config(tmp_path)
+    path = Path(config.evaluate.eval_dir) / "evalset.json"
+    path.parent.mkdir(parents=True)
+    path.write_text("{not json")
+    step = evalset_step(snap(config, tmp_path), GLOBAL_DONE)
+    assert (step.state, step.actions) == ("stale", ["evaluate-refreeze"])
+    assert "not valid JSON" in step.hint
+
+
+def test_modal_and_smoke_steps(tmp_path):
+    config = make_config(tmp_path)
+    assert modal_step(snap(config, tmp_path, modal_ready=False)).actions == ["modal-connect"]
+    assert modal_step(snap(config, tmp_path, modal_ready=True)).state == "done"
+    assert smoke_step(snap(config, tmp_path, modal_ready=False)).blocked_by == ["Modal (connect it)"]
+    first = smoke_step(snap(config, tmp_path, modal_ready=True, smoke=None))
+    assert (first.actions, first.summary) == (["evaluate-smoke"], "not run yet")
+    failed = smoke_step(snap(config, tmp_path, modal_ready=True, smoke={"passed": False}))
+    assert failed.summary == "the last run failed"
+    assert smoke_step(snap(config, tmp_path, modal_ready=True, smoke={"passed": True})).state == "done"
+
+
+def test_baselines_steps(tmp_path):
+    config = make_config(tmp_path)
+    assert baselines_step(snap(config, tmp_path, modal_ready=True),
+                          Step("evalset", "eval set", "review")).blocked_by == ["a frozen eval set"]
+    assert baselines_step(snap(config, tmp_path, modal_ready=False), EVALSET_DONE).blocked_by == ["Modal (connect it)"]
+    todo = baselines_step(snap(config, tmp_path, modal_ready=True, run_plan=fake_run(
+        plan={"base": [1, 2], "finetuned": [3]},
+        battles=[battle("base", "cheatsheet"), battle("base", "finetuned")])), EVALSET_DONE)
+    assert (todo.state, todo.actions, todo.summary) == ("ready", ["evaluate-run"], "2 answers and 1 judgement to go")
+    waiting = baselines_step(snap(config, tmp_path, modal_ready=True,
+                                  run_plan=fake_run(pending={"b-00000": {}})), EVALSET_DONE)
+    assert waiting.state == "ready" and "waiting to be collected" in waiting.summary
+    ok = baselines_step(snap(config, tmp_path, modal_ready=True, run_plan=fake_run(),
+                             pretraining=(True, "OK: fine.")), EVALSET_DONE)
+    assert (ok.state, ok.summary) == ("done", "pre-training check: OK")
+    warn = baselines_step(snap(config, tmp_path, modal_ready=True, run_plan=fake_run(),
+                               pretraining=(False, "WARNING: weak.")), EVALSET_DONE)
+    assert (warn.state, warn.summary) == ("review", "pre-training check: WARNING")
+    assert "report.md" in warn.hint
