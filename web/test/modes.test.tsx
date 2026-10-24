@@ -38,21 +38,21 @@ afterEach(() => {
 });
 
 test("domains mode shows the current candidate with counts", async () => {
-  render(<App />);
+  render(<App initialMode="domains" />);
   await waitFor(() => screen.getByText("docs.example.com"));
   expect(screen.getByText(/3 visits/)).toBeTruthy();
   expect(screen.getByText(/5 \/ 7/)).toBeTruthy(); // progress header
 });
 
 test("keyboard k advances to the next candidate", async () => {
-  render(<App />);
+  render(<App initialMode="domains" />);
   await waitFor(() => screen.getByText("docs.example.com"));
   fireEvent.keyDown(window, { key: "k" });
   await waitFor(() => screen.getByText("example.org"));
 });
 
 test("finishing the queue shows the done state", async () => {
-  render(<App />);
+  render(<App initialMode="domains" />);
   await waitFor(() => screen.getByText("docs.example.com"));
   fireEvent.keyDown(window, { key: "k" });
   fireEvent.keyDown(window, { key: "v" });
@@ -60,7 +60,7 @@ test("finishing the queue shows the done state", async () => {
 });
 
 test("bulk tail action vetoes remaining low-visit domains in one flush", async () => {
-  render(<App />);
+  render(<App initialMode="domains" />);
   await waitFor(() => screen.getByText("docs.example.com"));
   fireEvent.click(screen.getByRole("button", { name: /veto the remaining/i }));
   await waitFor(() => expect(posted.length).toBe(1));
@@ -73,14 +73,14 @@ test("bulk tail action vetoes remaining low-visit domains in one flush", async (
 });
 
 test("pages tab renders its empty state", async () => {
-  render(<App />);
+  render(<App initialMode="domains" />);
   await waitFor(() => screen.getByText("docs.example.com"));
   fireEvent.click(screen.getByRole("button", { name: "pages" }));
   await waitFor(() => screen.getByText(/nothing to review/i));
 });
 
 test("browser chords (cmd/ctrl/alt held) are ignored, not recorded as verdicts", async () => {
-  render(<App />);
+  render(<App initialMode="domains" />);
   await waitFor(() => screen.getByText("docs.example.com"));
   fireEvent.keyDown(window, { key: "k", metaKey: true });
   // Give any (incorrect) state update a chance to land, then assert nothing moved.
@@ -89,7 +89,7 @@ test("browser chords (cmd/ctrl/alt held) are ignored, not recorded as verdicts",
 });
 
 test("keydown targeting the threshold input does not trigger a shortcut", async () => {
-  render(<App />);
+  render(<App initialMode="domains" />);
   await waitFor(() => screen.getByText("docs.example.com"));
   const input = screen.getByRole("spinbutton") as HTMLInputElement;
   fireEvent.keyDown(input, { key: "s" });

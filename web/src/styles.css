@@ -21,3 +21,13 @@ kbd { border: 1px solid #bbb; border-radius: 3px; padding: 0 4px; background: #f
 .narrative { margin-top: 0.8rem; line-height: 1.5; }
 .tag { color: #999; font-size: 0.8em; }
 .chip { display: inline-block; border: 1px solid #ccc; border-radius: 999px; padding: 0 0.6rem; margin-right: 0.4rem; font-size: 0.8rem; }
+.next { margin-bottom: 1.2rem; }
+.next button, .step .link { margin-top: 0.4rem; padding: 0.2rem 0.7rem; border: 1px solid #ccc; background: #fff; cursor: pointer; font: inherit; }
+.step .link { margin: 0 0 0 0.5rem; padding: 0 0.5rem; font-size: 0.8rem; }
+.phase { margin: 0.2rem 0; }
+.phase-title { display: block; width: 100%; text-align: left; padding: 0.45rem 0; border: none; border-bottom: 1px solid #ddd; background: none; cursor: pointer; font: inherit; }
+.steps { list-style: none; margin: 0.4rem 0 0.8rem; padding-left: 1.2rem; }
+.step { margin: 0.3rem 0; }
+.glyph { display: inline-block; width: 1.3rem; }
+.step-title { display: inline-block; min-width: 9rem; }
+.cmd { display: block; margin: 0.15rem 0 0 1.3rem; color: #666; font-size: 0.85rem; }

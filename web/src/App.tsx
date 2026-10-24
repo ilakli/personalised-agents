@@ -4,27 +4,30 @@ import { ExamplesMode } from "./ExamplesMode";
 import { IntentMode } from "./IntentMode";
 import { guardedKey } from "./keys";
 import { PagesMode } from "./PagesMode";
+import { PipelineMode } from "./PipelineMode";
 import { useReview } from "./useReview";
 
-export type Mode = "domains" | "pages" | "examples" | "intent";
+export type ReviewMode = "domains" | "pages" | "examples" | "intent";
+export type Mode = "pipeline" | ReviewMode;
+const MODES: Mode[] = ["pipeline", "domains", "pages", "examples", "intent"];
 
-export function App() {
-  const [mode, setMode] = useState<Mode>("domains");
+export function App({ initialMode = "pipeline" }: { initialMode?: Mode }) {
+  const [mode, setMode] = useState<Mode>(initialMode);
   return (
     <div className="shell">
       <div className="tabs">
-        {(["domains", "pages", "examples", "intent"] as Mode[]).map((m) => (
+        {MODES.map((m) => (
           <button key={m} className={m === mode ? "active" : ""} onClick={() => setMode(m)}>
             {m}
           </button>
         ))}
       </div>
-      <ModeView key={mode} mode={mode} />
+      {mode === "pipeline" ? <PipelineMode openTab={setMode} /> : <ModeView key={mode} mode={mode} />}
     </div>
   );
 }
 
-function ModeView({ mode }: { mode: Mode }) {
+function ModeView({ mode }: { mode: ReviewMode }) {
   const review = useReview(mode);
 
   useEffect(() => {
