@@ -34,8 +34,8 @@ class RegistryError(RuntimeError):
 
 
 class LockHeld(RuntimeError):
-    def __init__(self, pid: int) -> None:
-        super().__init__(f"another train process (pid {pid}) is running; wait for it to finish")
+    def __init__(self, pid: int, process: str = "train") -> None:
+        super().__init__(f"another {process} process (pid {pid}) is running; wait for it to finish")
         self.pid = pid
 
 
@@ -155,11 +155,13 @@ def _alive(pid: int) -> bool:
 
 
 class TrainLock:
-    """One train process at a time: a double launch would upload the data
-    twice and pay Together's minimum twice."""
+    """One process at a time per lock file: a double train launch would
+    upload the data twice and pay Together's minimum twice; a double
+    evaluate would generate and judge everything twice."""
 
-    def __init__(self, path: str | Path) -> None:
+    def __init__(self, path: str | Path, process: str = "train") -> None:
         self.path = Path(path)
+        self.process = process
         self.stale_cleared = False
 
     def __enter__(self) -> "TrainLock":
@@ -170,14 +172,14 @@ class TrainLock:
             except FileExistsError:
                 pid = _read_pid(self.path)
                 if pid is not None and _alive(pid):
-                    raise LockHeld(pid)
+                    raise LockHeld(pid, self.process)
                 self.path.unlink(missing_ok=True)
                 self.stale_cleared = True
                 continue
             with os.fdopen(fd, "w") as handle:
                 handle.write(str(os.getpid()))
             return self
-        raise LockHeld(_read_pid(self.path) or -1)
+        raise LockHeld(_read_pid(self.path) or -1, self.process)
 
     def __exit__(self, *exc_info) -> None:
         self.path.unlink(missing_ok=True)
