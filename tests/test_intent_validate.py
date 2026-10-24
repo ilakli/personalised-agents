@@ -119,3 +119,10 @@ def test_a_full_stop_inside_a_tag_or_a_brand_name_does_not_fail_validation():
     )
     tags = ["trail: Coats | ACME. (GB) > Other", "median dwell: 90s", "rising since 2026-03"]
     assert validate_intent(fields(narrative=narrative, evidence_tags=tags), BUNDLE) == []
+
+
+def test_hyphenated_tokens_are_judged_on_their_numeric_parts():
+    assert number_allowed("mid-2025", set())  # a year is a date token
+    assert number_allowed("626-style", {"626"})
+    assert not number_allowed("626-style", set())
+    assert not number_allowed("12-15", {"12"})

@@ -50,3 +50,11 @@ def test_parse_reply_accepts_clean_and_fenced_json():
 def test_parse_reply_rejects_junk(junk):
     with pytest.raises(ValueError):
         parse_intent_reply(junk)
+
+
+def test_reply_shape_keeps_double_quotes_out_of_the_strings():
+    # A quoted title inside the narrative ("Men's Boots") ended the JSON
+    # string early on the first real run.
+    from personalised_agents.enrich.intent_prompts import REPLY_SHAPE
+
+    assert "never use double quotes" in REPLY_SHAPE

@@ -12,7 +12,9 @@ from personalised_agents.claude_batch import NO_THINKING
 REPLY_SHAPE = (
     'Reply with ONLY a JSON object of this exact shape, no prose, no markdown '
     'fences unless you must: {"active": true, "since": "2026-03", "stage": '
-    '"evaluating", "narrative": "...", "evidence_tags": ["...", "..."]}'
+    '"evaluating", "narrative": "...", "evidence_tags": ["...", "..."]}. '
+    'Inside the strings never use double quotes (write titles in single quotes), '
+    'so the JSON stays valid.'
 )
 
 CLUSTER_PROMPT = """You are writing a short, grounded note about WHY a person

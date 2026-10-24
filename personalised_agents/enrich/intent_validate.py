@@ -33,6 +33,11 @@ def number_allowed(token: str, allowed: set[str]) -> bool:
     """Unit and ordinal suffixes (s, h, min, 1st, 2nd, etc.) are judged on
     their numeric core as well as whole. Magnitude suffixes (k, m, b) are never
     stripped — they must match explicit allowed forms like `41k`."""
+    if "-" in token and not is_date_token(token):
+        # "mid-2025", "626-style": judge each part that carries a digit.
+        parts = [part for part in token.split("-") if any(ch.isdigit() for ch in part)]
+        if parts and all(number_allowed(part, allowed) for part in parts):
+            return True
     unit_suffixes = {"s", "sec", "secs", "min", "mins", "h", "hr", "hrs", "x", "d", "st", "nd", "rd", "th"}
     match = re.match(r"^(?P<core>.*?)(?P<suffix>[a-z]+)$", token)
     if match and match.group("suffix") in unit_suffixes:
