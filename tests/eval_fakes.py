@@ -10,6 +10,8 @@ from personalised_agents.curate.store import Decision, append_decision
 from personalised_agents.enrich.clusters import Cluster, write_clusters
 from personalised_agents.enrich.fetch import PageRecord, write_page
 from personalised_agents.enrich.intent import IntentRecord, write_intent
+from personalised_agents.evaluate.backends import GenResult
+from personalised_agents.evaluate.evalset import EvalItem, Evalset
 from personalised_agents.evaluate.sources import EvalInputs
 
 
@@ -77,3 +79,57 @@ def write_corpus(
             ts="2026-09-01T00:00:00+00:00",
         ))
     return corpus, decisions
+
+
+def make_evalset(items, *, narrative="A frozen narrative.", sha="e" * 64) -> Evalset:
+    return Evalset(
+        sha256=sha, frozen_at="2026-10-23T00:00:00Z", holdout_fraction=0.1,
+        global_narrative=narrative,
+        items=tuple(
+            EvalItem(id=item_id, family=family, prompt=prompt, sources=tuple(sources), clusters=())
+            for item_id, family, prompt, sources in items
+        ),
+    )
+
+
+class FakeGenerator:
+    """Scripted Generator (and context manager). Answers
+    "<label>[+lora] answer to <question>"; `ignore_adapter` drops the +lora
+    marker, imitating an adapter that silently does nothing. `fail_on_call`
+    raises RuntimeError and `interrupt_on_call` KeyboardInterrupt on that
+    1-based call; keys in `errors` come back as error results."""
+
+    def __init__(self, label="vllm", *, fail_on_call=None, interrupt_on_call=None,
+                 errors=(), ignore_adapter=False):
+        self.label = label
+        self.fail_on_call = fail_on_call
+        self.interrupt_on_call = interrupt_on_call
+        self.errors = set(errors)
+        self.ignore_adapter = ignore_adapter
+        self.calls = []
+        self.entered = 0
+        self.exited = 0
+
+    def __enter__(self):
+        self.entered += 1
+        return self
+
+    def __exit__(self, *exc):
+        self.exited += 1
+        return False
+
+    def generate(self, requests):
+        self.calls.append(list(requests))
+        if len(self.calls) == self.interrupt_on_call:
+            raise KeyboardInterrupt
+        if len(self.calls) == self.fail_on_call:
+            raise RuntimeError("container crashed")
+        results = []
+        for request in requests:
+            if request.key in self.errors:
+                results.append(GenResult(request.key, "", False, error="boom"))
+                continue
+            marker = "+lora" if request.adapter and not self.ignore_adapter else ""
+            question = request.messages[-1]["content"]
+            results.append(GenResult(request.key, f"{self.label}{marker} answer to {question}", False))
+        return results
