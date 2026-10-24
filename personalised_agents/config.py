@@ -84,11 +84,43 @@ class TrainConfig:
 
 
 @dataclass(frozen=True)
+class EvaluateConfig:
+    eval_dir: str = "data/eval"
+    seed: int = 7
+    draft_per_family: int = 30
+    min_per_family: int = 10
+    unseen_max_similarity: float = 0.35
+    contamination_threshold: float = 0.8
+    generator_model: str = "claude-sonnet-5"
+    judge_model: str = "claude-sonnet-5"
+    batch_poll_seconds: int = 30
+    gpt_model: str = "gpt-6.1-sol"
+    gpt_max_output_tokens: int = 25000
+    gpt_workers: int = 8
+    hf_repo: str = "Qwen/Qwen3.5-4B"
+    hf_revision: str = "851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a"
+    modal_gpu: str = "L4"
+    chunk_size: int = 50
+    max_tokens: int = 1024
+    temperature: float = 0.7
+    top_p: float = 0.8
+    top_k: int = 20
+    min_p: float = 0.0
+    presence_penalty: float = 1.5
+    claude_price_in_per_m: float = 2.00
+    claude_price_out_per_m: float = 10.00
+    gpt_price_in_per_m: float = 2.00
+    gpt_price_out_per_m: float = 10.00
+    modal_gpu_per_hour: float = 0.80
+
+
+@dataclass(frozen=True)
 class Config:
     extract: ExtractConfig = field(default_factory=ExtractConfig)
     enrich: EnrichConfig = field(default_factory=EnrichConfig)
     synthesize: SynthesizeConfig = field(default_factory=SynthesizeConfig)
     train: TrainConfig = field(default_factory=TrainConfig)
+    evaluate: EvaluateConfig = field(default_factory=EvaluateConfig)
     raw: dict[str, Any] = field(default_factory=dict)
 
 
@@ -117,6 +149,10 @@ def _build_train(section: dict[str, Any]) -> TrainConfig:
     return _build_section(TrainConfig, section)
 
 
+def _build_evaluate(section: dict[str, Any]) -> EvaluateConfig:
+    return _build_section(EvaluateConfig, section)
+
+
 def load_config(path: str | Path = "config.yaml") -> Config:
     path = Path(path)
     raw: dict[str, Any] = {}
@@ -127,6 +163,7 @@ def load_config(path: str | Path = "config.yaml") -> Config:
         enrich=_build_enrich(raw.get("enrich") or {}),
         synthesize=_build_synthesize(raw.get("synthesize") or {}),
         train=_build_train(raw.get("train") or {}),
+        evaluate=_build_evaluate(raw.get("evaluate") or {}),
         raw=raw,
     )
 

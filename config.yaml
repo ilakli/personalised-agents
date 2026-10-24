@@ -75,3 +75,43 @@ train:
   min_charge_usd: 4.00
   models_path: data/models.json
   models_dir: data/models
+
+evaluate:
+  # Stage 5a benchmark. Open-weight arms (base, fine-tuned, cheat-sheet) run
+  # on Modal with vLLM; the GPT arm calls OpenAI; Claude judges.
+  eval_dir: data/eval
+  seed: 7
+  # Draft questions per family (you trim them), and the minimum to freeze.
+  draft_per_family: 30
+  min_per_family: 10
+  # recall_unseen pages must be at most this similar (TF-IDF cosine) to
+  # every training page.
+  unseen_max_similarity: 0.35
+  # Eval questions this similar to a training question are excluded from
+  # the fine-tuned arm's battles.
+  contamination_threshold: 0.8
+  generator_model: claude-sonnet-5
+  judge_model: claude-sonnet-5
+  batch_poll_seconds: 30
+  # gpt-6-astra is the flagship but ~5x the price.
+  gpt_model: gpt-6.1-sol
+  # Includes reasoning tokens.
+  gpt_max_output_tokens: 25000
+  gpt_workers: 8
+  hf_repo: Qwen/Qwen3.5-4B
+  hf_revision: "851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a"
+  modal_gpu: L4
+  chunk_size: 50
+  max_tokens: 1024
+  # Qwen3.5 non-thinking sampling (model card).
+  temperature: 0.7
+  top_p: 0.8
+  top_k: 20
+  min_p: 0.0
+  presence_penalty: 1.5
+  # Prices change — used only for the estimate (USD; per 1M tokens; per GPU hour).
+  claude_price_in_per_m: 2.00
+  claude_price_out_per_m: 10.00
+  gpt_price_in_per_m: 2.00
+  gpt_price_out_per_m: 10.00
+  modal_gpu_per_hour: 0.80
