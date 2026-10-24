@@ -238,3 +238,98 @@ def baselines_step(s: Snapshot, evalset: Step) -> Step:
         return Step("baselines", title, "done", summary="pre-training check: OK", hint=message)
     return Step("baselines", title, "review", summary="pre-training check: WARNING",
                 hint=f"{message} See {s.eval_paths.report}.")
+
+
+# -- phase 3: train ------------------------------------------------------------------
+
+def synthesize_step(s: Snapshot, global_card: Step) -> Step:
+    title = "synthesize"
+    if global_card.state != "done":
+        return _blocked("synthesize", title, "a reviewed global card")
+    count = s.candidates_count
+    if count is None:
+        return _with_key(s, "synthesize", title, "ready", "synthesize", "anthropic", "no candidates yet")
+    if _newer(s, s.intent_path, s.candidates_path):
+        return _with_key(s, "synthesize", title, "stale", "synthesize", "anthropic",
+                         f"{_n(count, 'candidate')}, older than the intent narratives")
+    return Step("synthesize", title, "done", summary=_n(count, "candidate"))
+
+
+def examples_step(s: Snapshot, synthesize: Step) -> Step:
+    if synthesize.state != "done":
+        return _blocked("examples", "examples", "fresh candidates (synthesize)")
+    flagged = s.selection.counts["needs_review"]
+    if flagged:
+        return Step("examples", "examples", "review", summary=f"{flagged:,} flagged to review", tab="examples")
+    return Step("examples", "examples", "done", summary="nothing flagged left", tab="examples")
+
+
+def export_step(s: Snapshot, synthesize: Step) -> Step:
+    if synthesize.state != "done":
+        return _blocked("export", "export", "fresh candidates (synthesize)")
+    rows = s.dataset_rows
+    if rows is None:
+        return Step("export", "export", "ready", summary="not exported yet", actions=["export"])
+    inputs = [t for t in (s.mtime(s.candidates_path), s.latest_examples_decision) if t is not None]
+    if inputs and (s.mtime(s.dataset_path) or 0) < max(inputs):
+        return Step("export", "export", "stale", summary="candidates or reviews changed since the export",
+                    actions=["export"])
+    return Step("export", "export", "done", summary=_n(rows, "example"))
+
+
+def train_step(s: Snapshot, export: Step) -> Step:
+    title = "train"
+    registry, error = s.registry_or_error
+    if error:
+        return _blocked("train", title, f"a readable models.json ({error})")
+    running = registry.in_flight()
+    if running is not None:
+        return _with_key(s, "train", title, "ready", "train", "together",
+                         f"run {running.run_id} is {running.phase} on Together — run to resume")
+    if export.state != "done":
+        return _blocked("train", title, "an up-to-date training set (export)")
+    current = next((r for r in registry.runs if r.run_id == registry.current), None)
+    if current is not None and current.adapter_verified:
+        if current.dataset.get("sha256") == s.dataset_sha:
+            return Step("train", title, "done", summary=f"adapter from run {current.run_id}")
+        return _with_key(s, "train", title, "stale", "train", "together",
+                         f"the training set changed since run {current.run_id}")
+    return _with_key(s, "train", title, "ready", "train", "together", "not trained yet")
+
+
+# -- phase 4: compare ----------------------------------------------------------------
+
+def adapter_smoke_step(s: Snapshot) -> Step:
+    title = "adapter smoke"
+    adapter = s.adapter
+    if adapter is None:
+        return _blocked("adapter_smoke", title, "a trained adapter (train)")
+    if not s.modal_ready:
+        return _blocked("adapter_smoke", title, "Modal (connect it)")
+    smoke = s.smoke or {}
+    this_adapter = smoke.get("adapter_sha256") == adapter.sha256
+    if this_adapter and smoke.get("passed"):
+        return Step("adapter_smoke", title, "done", summary="passed with the adapter")
+    summary = "the last run with this adapter failed" if this_adapter else "not run with this adapter yet"
+    return Step("adapter_smoke", title, "ready", summary=summary, actions=["evaluate-smoke"])
+
+
+def finetuned_step(s: Snapshot, evalset: Step) -> Step:
+    title = "fine-tuned eval"
+    needs = []
+    if s.adapter is None:
+        needs.append("a trained adapter (train)")
+    if evalset.state != "done":
+        needs.append("a frozen eval set")
+    if not s.modal_ready:
+        needs.append("Modal (connect it)")
+    if needs:
+        return _blocked("finetuned", title, *needs)
+    run = s.run_plan
+    missing = len(run.plan.get("finetuned", []))
+    judgements = (sum(1 for b in run.battles if "finetuned" in (b.first, b.second))
+                  + sum(1 for c in run.checks if c[1] == "finetuned"))
+    if missing or judgements or run.pending_judge:
+        return _with_key(s, "finetuned", title, "ready", "evaluate-run", "anthropic",
+                         _waiting(_to_go(missing, judgements), run))
+    return Step("finetuned", title, "done", summary=s.leaderboard_line or "judged")

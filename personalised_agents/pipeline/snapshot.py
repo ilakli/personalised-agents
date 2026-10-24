@@ -4,7 +4,9 @@ something) can preset any of them: Snapshot(config, facts={...})."""
 
 from __future__ import annotations
 
+import hashlib
 import os
+from datetime import datetime
 from functools import cached_property
 from pathlib import Path
 from typing import Mapping
@@ -15,13 +17,18 @@ from personalised_agents.enrich.clusters import Cluster, load_clusters
 from personalised_agents.enrich.fetch import PageRecord, load_pages
 from personalised_agents.enrich.gate import read_candidates
 from personalised_agents.enrich.intent import IntentRecord, read_intent
+from personalised_agents.evaluate.arms import AdapterInfo, current_adapter
 from personalised_agents.evaluate.backends import modal_configured
 from personalised_agents.evaluate.batches import pending_meta
 from personalised_agents.evaluate.evalset import Evalset, EvalsetError, load_evalset
 from personalised_agents.evaluate.planning import RunPlan, plan_run
 from personalised_agents.evaluate.report import leaderboard, pretraining_check, reconcile
 from personalised_agents.evaluate.store import EvalPaths, load_state, read_records
+from personalised_agents.export.cli import select_from_files
+from personalised_agents.export.exporter import ExportResult
 from personalised_agents.pipeline.actions import KEY_ENV
+from personalised_agents.train.dataset import estimate_cost, load_dataset, split_rows
+from personalised_agents.train.runs import Registry, RegistryError, load_registry
 
 
 class Snapshot:
@@ -158,3 +165,57 @@ class Snapshot:
             return None
         board = leaderboard(outcomes, present)
         return " · ".join(f"{name} {board[name]:.0f}" for name in sorted(present, key=lambda n: -board[n]))
+
+    # -- phase 3 -------------------------------------------------------------
+
+    @cached_property
+    def candidates_count(self) -> int | None:
+        return self.count_lines(self.candidates_path)
+
+    @cached_property
+    def selection(self) -> ExportResult | None:
+        return select_from_files(self.candidates_path, self.corpus_dir, self.decisions_path,
+                                 holdout_fraction=self.config.synthesize.holdout_fraction)
+
+    @cached_property
+    def latest_examples_decision(self) -> float | None:
+        stamps = [datetime.fromisoformat(d.ts).timestamp()
+                  for d in self.decisions.values() if d.mode == "examples"]
+        return max(stamps) if stamps else None
+
+    @cached_property
+    def dataset_sha(self) -> str | None:
+        if not self.dataset_path.exists():
+            return None
+        return hashlib.sha256(self.dataset_path.read_bytes()).hexdigest()
+
+    @cached_property
+    def dataset_rows(self) -> int | None:
+        return self.count_lines(self.dataset_path)
+
+    @cached_property
+    def registry_or_error(self) -> tuple[Registry | None, str | None]:
+        try:
+            return load_registry(self.config.train.models_path), None
+        except RegistryError as error:
+            return None, str(error)
+
+    @cached_property
+    def train_estimate(self) -> float | None:
+        if not self.dataset_path.exists():
+            return None
+        dataset, problems = load_dataset(self.dataset_path)
+        if problems:
+            return None
+        t = self.config.train
+        train_rows, validation_rows = split_rows(dataset.rows, t.validation_fraction)
+        return estimate_cost(
+            train_rows, validation_rows, epochs=t.epochs, n_evals=t.n_evals,
+            price_per_million_tokens=t.price_per_million_tokens, min_charge_usd=t.min_charge_usd,
+        ).usd
+
+    # -- phase 4 -------------------------------------------------------------
+
+    @cached_property
+    def adapter(self) -> AdapterInfo | None:
+        return current_adapter(self.config.train.models_path)[0]

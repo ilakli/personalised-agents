@@ -1,20 +1,29 @@
+import os
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 from personalised_agents.enrich.clusters import Cluster, write_clusters
 from personalised_agents.enrich.intent import global_bundle, intent_id, write_intent
+from personalised_agents.evaluate.arms import AdapterInfo
+from personalised_agents.train.runs import Registry, Run
 from personalised_agents.pipeline.steps import (
     Step,
+    adapter_smoke_step,
     baselines_step,
     corpus_step,
     domains_step,
     evalset_step,
+    examples_step,
+    export_step,
     extract_step,
+    finetuned_step,
     global_step,
     intent_step,
     modal_step,
     smoke_step,
+    synthesize_step,
+    train_step,
 )
 from tests.eval_fakes import make_evalset, page
 from tests.pipeline_fakes import (
@@ -216,3 +225,121 @@ def test_baselines_steps(tmp_path):
                                pretraining=(False, "WARNING: weak.")), EVALSET_DONE)
     assert (warn.state, warn.summary) == ("review", "pre-training check: WARNING")
     assert "report.md" in warn.hint
+
+
+# -- phase 3: train -----------------------------------------------------------------
+
+SYNTH_DONE = Step("synthesize", "synthesize", "done")
+EXPORT_DONE = Step("export", "export", "done")
+
+
+def test_synthesize_is_stale_only_when_older_than_intent(tmp_path):
+    config = make_config(tmp_path)
+    assert synthesize_step(snap(config, tmp_path), Step("global", "global card", "review")).state == "blocked"
+    assert synthesize_step(snap(config, tmp_path), GLOBAL_DONE).actions == ["synthesize"]
+    intent = Path(config.enrich.corpus_dir) / "intent.jsonl"
+    write_lines(intent, 1)
+    candidates = Path(config.synthesize.candidates_path)
+    write_lines(candidates, 4)
+    same = intent.stat().st_mtime
+    os.utime(candidates, (same, same))
+    assert synthesize_step(snap(config, tmp_path), GLOBAL_DONE).state == "done"
+    touch_later(intent)
+    stale = synthesize_step(snap(config, tmp_path), GLOBAL_DONE)
+    assert (stale.state, stale.actions) == ("stale", ["synthesize"])
+    assert stale.summary == "4 candidates, older than the intent narratives"
+
+
+def test_examples_steps(tmp_path):
+    config = make_config(tmp_path)
+    assert examples_step(snap(config, tmp_path), Step("synthesize", "synthesize", "stale")).state == "blocked"
+    review = examples_step(snap(config, tmp_path, selection=SimpleNamespace(counts={"needs_review": 3})), SYNTH_DONE)
+    assert (review.state, review.tab, review.summary) == ("review", "examples", "3 flagged to review")
+    assert examples_step(snap(config, tmp_path, selection=SimpleNamespace(counts={"needs_review": 0})),
+                         SYNTH_DONE).state == "done"
+
+
+def test_export_steps(tmp_path):
+    config = make_config(tmp_path)
+    assert export_step(snap(config, tmp_path), Step("synthesize", "synthesize", "blocked")).state == "blocked"
+    assert export_step(snap(config, tmp_path), SYNTH_DONE).actions == ["export"]
+    write_lines(Path(config.synthesize.candidates_path), 3)
+    dataset = Path(config.synthesize.dataset_path)
+    write_lines(dataset, 2)
+    touch_later(dataset)
+    done = export_step(snap(config, tmp_path, latest_examples_decision=None), SYNTH_DONE)
+    assert (done.state, done.summary) == ("done", "2 examples")
+    later = dataset.stat().st_mtime + 100
+    stale = export_step(snap(config, tmp_path, latest_examples_decision=later), SYNTH_DONE)
+    assert (stale.state, stale.actions) == ("stale", ["export"])
+
+
+def run_record(run_id="run-1", *, phase="done", verified=True, sha="a" * 64):
+    return Run(run_id=run_id, identity="i", created_at="2026-10-20T00:00:00Z",
+               base_model="Qwen/Qwen3.5-4B", hyperparams={}, dataset={"sha256": sha},
+               estimate={}, phase=phase, adapter_verified=verified)
+
+
+def test_train_steps(tmp_path):
+    config = make_config(tmp_path)
+    empty = (Registry(), None)
+    assert train_step(snap(config, tmp_path, keys=("together",), registry_or_error=empty),
+                      Step("export", "export", "ready")).state == "blocked"
+    ready = train_step(snap(config, tmp_path, keys=("together",), registry_or_error=empty), EXPORT_DONE)
+    assert (ready.state, ready.actions) == ("ready", ["train"])
+    no_key = train_step(snap(config, tmp_path, keys=(), registry_or_error=empty), EXPORT_DONE)
+    assert "TOGETHER_API_KEY" in no_key.blocked_by[0]
+    flying = (Registry(runs=[run_record(phase="training")]), None)
+    resume = train_step(snap(config, tmp_path, keys=("together",), registry_or_error=flying),
+                        Step("export", "export", "blocked"))
+    assert resume.state == "ready" and "resume" in resume.summary
+    trained = (Registry(current="run-1", runs=[run_record()]), None)
+    done = train_step(snap(config, tmp_path, keys=("together",), registry_or_error=trained,
+                           dataset_sha="a" * 64), EXPORT_DONE)
+    assert (done.state, done.summary) == ("done", "adapter from run run-1")
+    stale = train_step(snap(config, tmp_path, keys=("together",), registry_or_error=trained,
+                            dataset_sha="b" * 64), EXPORT_DONE)
+    assert (stale.state, stale.actions) == ("stale", ["train"])
+
+
+def test_unreadable_models_json_blocks_train_with_the_reason(tmp_path):
+    config = make_config(tmp_path)
+    models = Path(config.train.models_path)
+    models.parent.mkdir(parents=True, exist_ok=True)
+    models.write_text("{not json")
+    step = train_step(snap(config, tmp_path, keys=("together",)), EXPORT_DONE)
+    assert step.state == "blocked" and "unreadable" in step.blocked_by[0]
+
+
+# -- phase 4: compare ---------------------------------------------------------------
+
+def test_adapter_smoke_steps(tmp_path):
+    config = make_config(tmp_path)
+    adapter = AdapterInfo("run-1", tmp_path, "c" * 64)
+    assert adapter_smoke_step(snap(config, tmp_path, adapter=None)).blocked_by == ["a trained adapter (train)"]
+    assert adapter_smoke_step(snap(config, tmp_path, adapter=adapter, modal_ready=False)).blocked_by == ["Modal (connect it)"]
+    base_only = adapter_smoke_step(snap(config, tmp_path, adapter=adapter, modal_ready=True,
+                                        smoke={"passed": True, "adapter_sha256": None}))
+    assert (base_only.actions, base_only.summary) == (["evaluate-smoke"], "not run with this adapter yet")
+    failed = adapter_smoke_step(snap(config, tmp_path, adapter=adapter, modal_ready=True,
+                                     smoke={"passed": False, "adapter_sha256": "c" * 64}))
+    assert failed.summary == "the last run with this adapter failed"
+    done = adapter_smoke_step(snap(config, tmp_path, adapter=adapter, modal_ready=True,
+                                   smoke={"passed": True, "adapter_sha256": "c" * 64}))
+    assert done.state == "done"
+
+
+def test_finetuned_steps(tmp_path):
+    config = make_config(tmp_path)
+    adapter = AdapterInfo("run-1", tmp_path, "c" * 64)
+    needs = finetuned_step(snap(config, tmp_path, adapter=None, modal_ready=False),
+                           Step("evalset", "eval set", "blocked")).blocked_by
+    assert needs == ["a trained adapter (train)", "a frozen eval set", "Modal (connect it)"]
+    todo = finetuned_step(snap(config, tmp_path, adapter=adapter, modal_ready=True, run_plan=fake_run(
+        plan={"finetuned": [1]},
+        battles=[battle("base", "finetuned"), battle("finetuned", "gpt"), battle("base", "cheatsheet")])),
+        EVALSET_DONE)
+    assert (todo.state, todo.actions, todo.summary) == ("ready", ["evaluate-run"], "1 answer and 2 judgements to go")
+    done = finetuned_step(snap(config, tmp_path, adapter=adapter, modal_ready=True, run_plan=fake_run(),
+                               leaderboard_line="finetuned 1043 · base 1000"), EVALSET_DONE)
+    assert (done.state, done.summary) == ("done", "finetuned 1043 · base 1000")
