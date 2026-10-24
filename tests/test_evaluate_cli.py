@@ -1,0 +1,333 @@
+import json
+import os
+from types import SimpleNamespace
+
+import pytest
+
+import personalised_agents.evaluate.cli as evaluate_cli
+from personalised_agents.cli import main
+from personalised_agents.config import MissingSecretError
+from personalised_agents.evaluate.store import load_state, read_records
+from tests.eval_fakes import FakeBatchClient, FakeGenerator, page, write_corpus
+
+
+def quoted(path):
+    return json.dumps(str(path))
+
+
+def cluster_pages(cid, n=10):
+    return [page(f"https://docs.example.com/c{cid}/{i}", f"Topic{cid}x{i} notes",
+                 f"Notes on word{cid}y{i} and term{cid}z{i}.") for i in range(n)]
+
+
+def write_config(env, corpus, decisions, holdout="0.5"):
+    env.config.write_text(
+        "enrich:\n"
+        f"  corpus_dir: {quoted(corpus)}\n"
+        f"  decisions_path: {quoted(decisions)}\n"
+        "synthesize:\n"
+        f"  holdout_fraction: {holdout}\n"
+        "train:\n"
+        f"  models_path: {quoted(env.tmp / 'models.json')}\n"
+        f"  models_dir: {quoted(env.tmp / 'models')}\n"
+        "evaluate:\n"
+        f"  eval_dir: {quoted(env.eval)}\n"
+        "  draft_per_family: 2\n"
+        "  min_per_family: 1\n"
+        "  batch_poll_seconds: 0\n"
+        "  chunk_size: 4\n",
+        encoding="utf-8",
+    )
+
+
+def corpus(root, global_narrative="Settling into a first garden."):
+    return write_corpus(
+        root,
+        clusters={cid: cluster_pages(cid) for cid in (0, 1, 2)},
+        labels={0: "Gardening", 1: "Cycling", 2: "Typography"},
+        narratives={0: "Grows tomatoes.", 1: "Commutes by bike.", 2: "Likes serif fonts."},
+        global_narrative=global_narrative,
+    )
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    ns = SimpleNamespace(
+        tmp=tmp_path, config=tmp_path / "config.yaml", eval=tmp_path / "eval",
+        batch=FakeBatchClient(), vllm=FakeGenerator("vllm"), gpt=FakeGenerator("gpt"),
+        factories=[],
+    )
+    corpus_dir, decisions = corpus(tmp_path)
+    ns.corpus, ns.decisions = corpus_dir, decisions
+    write_config(ns, corpus_dir, decisions)
+
+    def vllm_factory(config, adapter):
+        ns.factories.append(("vllm", adapter))
+        return ns.vllm
+
+    def gpt_factory(config):
+        ns.factories.append(("gpt", None))
+        return ns.gpt
+
+    monkeypatch.setattr(evaluate_cli, "make_batch_client", lambda config: ns.batch)
+    monkeypatch.setattr(evaluate_cli, "make_vllm_generator", vllm_factory)
+    monkeypatch.setattr(evaluate_cli, "make_gpt_generator", gpt_factory)
+    monkeypatch.setattr(evaluate_cli, "modal_configured", lambda: True)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    return ns
+
+
+def evaluate(env, *extra):
+    return main(["evaluate", "--config", str(env.config), *extra])
+
+
+def build_and_freeze(env):
+    assert evaluate(env, "--build", "--yes") == 0
+    assert evaluate(env, "--freeze") == 0
+
+
+def answered_arms(env):
+    return {r["arm"] for r in read_records(env.eval / "answers.jsonl")}
+
+
+def add_adapter(env, *, train_prompt=None):
+    run_dir = env.tmp / "models" / "run-1"
+    adapter = run_dir / "adapter"
+    adapter.mkdir(parents=True)
+    (adapter / "adapter_config.json").write_text("{}")
+    (adapter / "adapter_model.safetensors").write_bytes(b"w")
+    if train_prompt is not None:
+        row = {"messages": [{"role": "user", "content": train_prompt},
+                            {"role": "assistant", "content": "a"}]}
+        (run_dir / "train.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
+    (env.tmp / "models.json").write_text(json.dumps({"current": "run-1", "runs": [{
+        "run_id": "run-1", "identity": "i", "created_at": "2026-10-20T00:00:00Z",
+        "base_model": "Qwen/Qwen3.5-4B", "hyperparams": {}, "dataset": {}, "estimate": {},
+        "phase": "done", "adapter_path": str(adapter), "adapter_verified": True,
+    }]}))
+
+
+# -- build -------------------------------------------------------------------
+
+def test_build_writes_the_draft_and_manifest(env, monkeypatch, capsys):
+    monkeypatch.setattr("builtins.input", lambda prompt: "y")
+    assert evaluate(env, "--build") == 0
+    draft = (env.eval / "draft.yaml").read_text(encoding="utf-8")
+    assert "Question for interest-00?" in draft
+    manifest = json.loads((env.eval / "draft.manifest.json").read_text())
+    assert len(manifest["items"]) == 12
+    assert len(env.batch.submitted) == 1
+    assert load_state(env.eval / "state.json").get("batches", {}) == {}
+    out = capsys.readouterr().out
+    assert "Sends to Anthropic" in out and "evaluate --freeze" in out
+
+
+@pytest.mark.parametrize("reply", ["n", EOFError])
+def test_declining_the_draft_sends_nothing(env, monkeypatch, reply):
+    def answer(prompt):
+        if reply is EOFError:
+            raise EOFError
+        return reply
+
+    monkeypatch.setattr("builtins.input", answer)
+    assert evaluate(env, "--build") == 0
+    assert env.batch.submitted == []
+    assert not (env.eval / "draft.yaml").exists()
+
+
+def test_build_refuses_without_a_global_narrative(env, capsys):
+    other, decisions = corpus(env.tmp / "other", global_narrative=None)
+    write_config(env, other, decisions)
+    assert evaluate(env, "--build", "--yes") == 1
+    assert "global narrative" in capsys.readouterr().err
+    assert env.batch.submitted == []
+
+
+def test_build_refuses_to_overwrite_the_draft_without_force(env, capsys):
+    assert evaluate(env, "--build", "--yes") == 0
+    assert evaluate(env, "--build", "--yes") == 1
+    assert "--force" in capsys.readouterr().err
+    assert evaluate(env, "--build", "--yes", "--force") == 0
+    assert len(env.batch.submitted) == 2
+
+
+def test_an_interrupted_build_reattaches_instead_of_resubmitting(env):
+    env.batch.interrupt_wait = True
+    assert evaluate(env, "--build", "--yes") == 130
+    assert "build" in load_state(env.eval / "state.json")["batches"]
+    assert evaluate(env, "--build", "--yes") == 0
+    assert len(env.batch.submitted) == 1
+    assert (env.eval / "draft.yaml").exists()
+
+
+def test_missing_anthropic_key_fails_before_anything(env, monkeypatch, capsys):
+    def boom(config):
+        raise MissingSecretError("ANTHROPIC_API_KEY is not set.")
+
+    monkeypatch.setattr(evaluate_cli, "make_batch_client", boom)
+    assert evaluate(env, "--build", "--yes") == 1
+    assert "ANTHROPIC_API_KEY" in capsys.readouterr().err
+
+
+# -- freeze ------------------------------------------------------------------
+
+def test_freeze_after_build(env, capsys):
+    build_and_freeze(env)
+    frozen = json.loads((env.eval / "evalset.json").read_text())
+    assert len(frozen["items"]) == 12
+    assert "Frozen 12 items" in capsys.readouterr().out
+
+
+def test_freeze_lists_problems(env, capsys):
+    assert evaluate(env, "--build", "--yes") == 0
+    draft = env.eval / "draft.yaml"
+    text = draft.read_text(encoding="utf-8")
+    draft.write_text(text.replace("- id: interest-00", "- id: interest-99", 1), encoding="utf-8")
+    assert evaluate(env, "--freeze") == 1
+    assert "interest-99: id is not in the draft manifest" in capsys.readouterr().err
+    assert not (env.eval / "evalset.json").exists()
+
+
+def test_freeze_refuses_to_overwrite_without_force(env, capsys):
+    build_and_freeze(env)
+    assert evaluate(env, "--freeze") == 1
+    assert "--force" in capsys.readouterr().err
+    assert evaluate(env, "--freeze", "--force") == 0
+
+
+def test_freeze_without_a_draft(env, capsys):
+    assert evaluate(env, "--freeze") == 1
+    assert "evaluate --build" in capsys.readouterr().err
+
+
+# -- run ---------------------------------------------------------------------
+
+def test_run_without_an_evalset_explains(env, capsys):
+    assert evaluate(env, "--yes") == 1
+    assert "evaluate --freeze" in capsys.readouterr().err
+
+
+def test_run_refuses_a_moved_holdout_split(env, capsys):
+    build_and_freeze(env)
+    write_config(env, env.corpus, env.decisions, holdout="0.25")
+    assert evaluate(env, "--yes") == 1
+    assert "split has moved" in capsys.readouterr().err
+    assert env.vllm.calls == []
+
+
+def test_modal_not_configured_fails_before_any_cost(env, monkeypatch, capsys):
+    build_and_freeze(env)
+    monkeypatch.setattr(evaluate_cli, "modal_configured", lambda: False)
+    assert evaluate(env, "--yes") == 1
+    assert "modal token new" in capsys.readouterr().err
+    assert env.vllm.calls == [] and len(env.batch.submitted) == 1
+
+
+def test_declining_the_run_sends_nothing(env, monkeypatch, capsys):
+    build_and_freeze(env)
+    monkeypatch.setattr("builtins.input", lambda prompt: "n")
+    assert evaluate(env) == 0
+    assert env.vllm.calls == [] and len(env.batch.submitted) == 1
+    assert "Nothing sent." in capsys.readouterr().out
+
+
+def test_a_full_baseline_run_then_nothing_new(env, capsys):
+    build_and_freeze(env)
+    assert evaluate(env, "--yes") == 0
+    out = capsys.readouterr().out
+    assert "Skipping the gpt arm: OPENAI_API_KEY is not set." in out
+    assert "Skipping the finetuned arm: no trained model yet" in out
+    assert answered_arms(env) == {"base", "cheatsheet"}
+    assert len(read_records(env.eval / "answers.jsonl")) == 24
+    assert env.vllm.entered == 1 and env.vllm.exited == 1
+    judgments = read_records(env.eval / "judgments.jsonl")
+    assert sum(r["kind"] == "battle" for r in judgments) == 24
+    assert sum(r["kind"] == "confabulation" for r in judgments) == 4
+    report = (env.eval / "report.md").read_text(encoding="utf-8")
+    assert "## Leaderboard" in report and "Pre-training check: WARNING" in report
+    assert evaluate(env, "--yes") == 0
+    assert "Nothing new to generate or judge." in capsys.readouterr().out
+    assert len(env.batch.submitted) == 2
+
+
+def test_the_gpt_arm_runs_with_a_key(env, monkeypatch):
+    build_and_freeze(env)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    assert evaluate(env, "--yes") == 0
+    assert answered_arms(env) == {"base", "cheatsheet", "gpt"}
+    assert ("gpt", None) in env.factories
+
+
+def test_an_interrupted_judge_batch_is_collected_next_run(env):
+    build_and_freeze(env)
+    env.batch.interrupt_wait = True
+    assert evaluate(env, "--yes") == 130
+    calls = len(env.vllm.calls)
+    assert evaluate(env, "--yes") == 0
+    assert len(env.vllm.calls) == calls  # nothing regenerated
+    assert len(env.batch.submitted) == 2  # the judge batch was collected, not resent
+    assert sum(r["kind"] == "battle" for r in read_records(env.eval / "judgments.jsonl")) == 24
+
+
+def test_the_finetuned_arm_and_the_contamination_guard(env, capsys):
+    build_and_freeze(env)
+    first_prompt = json.loads((env.eval / "evalset.json").read_text())["items"][0]["prompt"]
+    add_adapter(env, train_prompt=first_prompt)
+    assert evaluate(env, "--yes") == 0
+    out = capsys.readouterr().out
+    assert "1 question(s) closely match a training question" in out
+    [(kind, adapter)] = env.factories
+    assert kind == "vllm" and adapter.run_id == "run-1"
+    assert answered_arms(env) == {"base", "finetuned", "cheatsheet"}
+    battles = [r for r in read_records(env.eval / "judgments.jsonl") if r["kind"] == "battle"]
+    assert not any(r["item"] == "interest-00" and "finetuned" in (r["first"]["arm"], r["second"]["arm"])
+                   for r in battles)
+    assert any("finetuned" in (r["first"]["arm"], r["second"]["arm"]) for r in battles)
+
+
+def test_report_makes_no_calls(env, monkeypatch, capsys):
+    build_and_freeze(env)
+    assert evaluate(env, "--yes") == 0
+
+    def forbidden(*args):
+        raise AssertionError("--report must not call out")
+
+    for name in ("make_batch_client", "make_vllm_generator", "make_gpt_generator"):
+        monkeypatch.setattr(evaluate_cli, name, forbidden)
+    capsys.readouterr()
+    assert evaluate(env, "--report") == 0
+    assert "Report:" in capsys.readouterr().out
+
+
+def test_a_held_lock_refuses(env, capsys):
+    env.eval.mkdir(parents=True, exist_ok=True)
+    (env.eval / ".lock").write_text(str(os.getpid()))
+    assert evaluate(env, "--report") == 1
+    assert "another evaluate process" in capsys.readouterr().err
+
+
+# -- smoke -------------------------------------------------------------------
+
+def test_smoke_passes_on_the_base_model(env, capsys):
+    assert evaluate(env, "--smoke") == 0
+    assert "Smoke test passed." in capsys.readouterr().out
+    assert env.factories == [("vllm", None)]
+
+
+def test_smoke_checks_the_adapter_changes_answers(env, capsys):
+    add_adapter(env)
+    assert evaluate(env, "--smoke") == 0
+    assert env.factories[0][1].run_id == "run-1"
+
+
+def test_smoke_fails_when_the_adapter_changes_nothing(env, capsys):
+    add_adapter(env)
+    env.vllm = FakeGenerator("vllm", ignore_adapter=True)
+    assert evaluate(env, "--smoke") == 1
+    assert "changed nothing" in capsys.readouterr().err
+
+
+def test_smoke_without_modal(env, monkeypatch, capsys):
+    monkeypatch.setattr(evaluate_cli, "modal_configured", lambda: False)
+    assert evaluate(env, "--smoke") == 1
+    assert "modal token new" in capsys.readouterr().err

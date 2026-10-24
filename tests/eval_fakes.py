@@ -3,6 +3,7 @@ no real data: corpora are written into tmp_path with docs.example.com URLs."""
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from pathlib import Path
 
@@ -133,3 +134,39 @@ class FakeGenerator:
             question = request.messages[-1]["content"]
             results.append(GenResult(request.key, f"{self.label}{marker} answer to {question}", False))
         return results
+
+
+class FakeBatchClient:
+    """Scripted ResumableBatchClient. Drafting requests get a question
+    ("Question for <id>?"); battles get `verdict` (default: Answer 1 on every
+    dimension, so the two orders disagree and reconcile to ties);
+    confabulation checks get claims_recall false. `interrupt_wait` raises
+    KeyboardInterrupt from the next wait, once."""
+
+    def __init__(self, *, verdict=None, interrupt_wait=False):
+        self.verdict = verdict or {"accurate": "1", "fits_you": "1", "helpful": "1",
+                                   "overall": "1", "reason": "r"}
+        self.interrupt_wait = interrupt_wait
+        self.submitted = []
+        self._batches = {}
+
+    def submit(self, requests):
+        batch_id = f"msgbatch_{len(self.submitted) + 1}"
+        self.submitted.append(requests)
+        self._batches[batch_id] = requests
+        return batch_id
+
+    def wait(self, batch_id):
+        if self.interrupt_wait:
+            self.interrupt_wait = False
+            raise KeyboardInterrupt
+        texts = {}
+        for request in self._batches.get(batch_id, []):
+            custom_id = request["custom_id"]
+            if custom_id.startswith("b-"):
+                texts[custom_id] = json.dumps(self.verdict)
+            elif custom_id.startswith("c-"):
+                texts[custom_id] = json.dumps({"claims_recall": False})
+            else:
+                texts[custom_id] = json.dumps({"prompt": f"Question for {custom_id}?"})
+        return texts
