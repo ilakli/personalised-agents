@@ -15,7 +15,7 @@ from typing import Any, Callable, Mapping, Protocol
 from personalised_agents.config import EvaluateConfig, MissingSecretError, require_env
 from personalised_agents.evaluate.arms import AdapterInfo
 from personalised_agents.evaluate.store import load_state, save_state
-from personalised_agents.evaluate.vllm_side import lora_rank_slot
+from personalised_agents.evaluate.vllm_side import ADAPTER_VOLUME, lora_rank_slot
 
 MODAL_SETUP_HINT = (
     "Modal is not set up: run `modal token new` (or set MODAL_TOKEN_ID and MODAL_TOKEN_SECRET)."
@@ -57,6 +57,15 @@ def modal_configured(environ: Mapping[str, str] | None = None, home: Path | None
     return path.is_file()
 
 
+def leftover_adapter(state_path: str | Path) -> str | None:
+    """The adapter a run recorded as uploaded to Modal and not yet deleted."""
+    return load_state(state_path).get("modal_adapter")
+
+
+def removal_command(name: str) -> str:
+    return f"modal volume rm {ADAPTER_VOLUME} /{name} -r"
+
+
 class AdapterUploads:
     """The fine-tuned adapter's stay on Modal: uploaded to the adapters Volume
     for one run, deleted at its end. The remote name is saved in state.json
@@ -68,7 +77,7 @@ class AdapterUploads:
         volume: Any,
         state_path: Path,
         *,
-        not_found: tuple[type[BaseException], ...] = (),
+        not_found: tuple[type[BaseException], ...] = (FileNotFoundError,),
         out: Callable[[str], None] = print,
     ) -> None:
         self.volume = volume
@@ -103,10 +112,39 @@ class AdapterUploads:
         except self.not_found:
             pass
         except Exception as error:  # noqa: BLE001 — recorded; the next run retries
-            self.out(f"Could not delete the adapter from Modal ({error}); the next `evaluate` retries.")
+            self.out(f"Could not delete the adapter from Modal ({error}); the next `evaluate` "
+                     f"retries, or delete it yourself: {removal_command(name)}")
             return False
         self._record(None)
         return True
+
+
+def clear_modal_leftover(
+    state_path: str | Path,
+    *,
+    volume_factory: Callable[[], Any] | None = None,
+    out: Callable[[str], None] = print,
+) -> None:
+    """Delete an adapter an earlier run left on Modal. Runs at the start of
+    every `evaluate` and `--smoke`, whether or not they need a GPU, and opens
+    no app: only the Volume is touched."""
+    name = leftover_adapter(state_path)
+    if not name:
+        return
+    not_found: tuple[type[BaseException], ...] = (FileNotFoundError,)
+    if volume_factory is None:
+        if not modal_configured():
+            out(f"An adapter from an earlier run is still on Modal ({name}). Set up Modal and "
+                f"re-run, or delete it yourself: {removal_command(name)}")
+            return
+        import modal
+
+        not_found = (FileNotFoundError, modal.exception.NotFoundError)
+
+        def volume_factory():
+            return modal.Volume.from_name(ADAPTER_VOLUME)
+
+    AdapterUploads(volume_factory(), Path(state_path), not_found=not_found, out=out).clear_leftover()
 
 
 class ModalGenerator:
@@ -149,10 +187,17 @@ class ModalGenerator:
         try:
             self._uploads = AdapterUploads(
                 modal_app.adapters, self.state_path,
-                not_found=(modal.exception.NotFoundError,), out=self.out,
+                not_found=(FileNotFoundError, modal.exception.NotFoundError), out=self.out,
             )
             self._uploads.clear_leftover()
             if self.adapter is not None:
+                stuck = leftover_adapter(self.state_path)
+                if stuck:
+                    # Uploading now would overwrite its record and orphan it.
+                    raise RuntimeError(
+                        f"an earlier adapter is still on Modal ({stuck}) and could not be "
+                        f"deleted; delete it with `{removal_command(stuck)}` and re-run"
+                    )
                 self.out("Uploading the adapter to Modal for this run ...")
                 self._remote = self._uploads.upload(self.adapter)
             engine = modal_app.Engine.with_options(gpu=self.config.modal_gpu)
@@ -182,8 +227,11 @@ class ModalGenerator:
 
     def __exit__(self, *exc_info) -> None:
         try:
-            if self._uploads is not None and self._remote is not None:
-                self._uploads.remove(self._remote)
+            if self._uploads is not None:
+                # Also covers an upload that died part-way: its name is recorded.
+                name = self._remote or leftover_adapter(self.state_path)
+                if name:
+                    self._uploads.remove(name)
                 self._remote = None
         finally:
             self._stack.close()
@@ -211,6 +259,7 @@ class OpenAIGenerator:
                 model=self.model,
                 input=list(request.messages),
                 max_output_tokens=self.max_output_tokens,
+                store=False,  # keep the questions out of OpenAI's retained responses
             )
         except Exception as error:  # noqa: BLE001 — one failed answer is retried next run
             return GenResult(request.key, "", False, error=str(error))

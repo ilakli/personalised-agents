@@ -75,7 +75,9 @@ def read_records(path: str | Path) -> list[dict]:
     if not path.exists():
         return []
     out: list[dict] = []
-    for line in path.read_text(encoding="utf-8").splitlines():
+    # Split on "\n" only: splitlines() also breaks on U+2028/U+2029/U+0085,
+    # which json.dumps(ensure_ascii=False) writes unescaped inside a record.
+    for line in path.read_text(encoding="utf-8").split("\n"):
         if not line.strip():
             continue
         try:

@@ -10,6 +10,8 @@ from pathlib import Path
 import modal
 
 from personalised_agents.evaluate.vllm_side import (
+    ADAPTER_VOLUME,
+    HF_CACHE_VOLUME,
     MAX_MODEL_LEN,
     VLLM_VERSION,
     needs_remap,
@@ -21,10 +23,8 @@ from personalised_agents.evaluate.vllm_side import (
 HF_CACHE = "/root/.cache/huggingface"
 ADAPTERS = "/adapters"
 
-# Public base weights only; reused across runs.
-hf_cache = modal.Volume.from_name("personalised-agents-hf-cache", create_if_missing=True)
-# Personal: each run's adapter lives here only while that run lasts.
-adapters = modal.Volume.from_name("personalised-agents-adapters", create_if_missing=True)
+hf_cache = modal.Volume.from_name(HF_CACHE_VOLUME, create_if_missing=True)
+adapters = modal.Volume.from_name(ADAPTER_VOLUME, create_if_missing=True)
 
 image = (
     modal.Image.debian_slim(python_version="3.12")

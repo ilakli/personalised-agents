@@ -39,7 +39,10 @@ from personalised_agents.evaluate.backends import (
     GenRequest,
     ModalGenerator,
     OpenAIGenerator,
+    clear_modal_leftover,
+    leftover_adapter,
     modal_configured,
+    removal_command,
 )
 from personalised_agents.evaluate.batches import clear_batch, pending_meta, run_batch
 from personalised_agents.evaluate.costs import estimate_drafting, estimate_run
@@ -60,6 +63,7 @@ from personalised_agents.evaluate.judge import (
     build_judge_batch,
     done_keys,
     judgment_records,
+    pending_keys,
     plan_battles,
     plan_confab,
 )
@@ -127,7 +131,7 @@ def run(args: argparse.Namespace) -> int:
             if args.report:
                 return _report_only(config, paths)
             if args.smoke:
-                return _smoke(config)
+                return _smoke(args, config, paths)
             return _evaluate(args, config, paths)
     except (LockHeld, MissingSecretError) as error:
         print(str(error), file=sys.stderr)
@@ -216,7 +220,12 @@ def _freeze(args: argparse.Namespace, config: Config, paths: EvalPaths) -> int:
               "for the old set stop counting).", file=sys.stderr)
         return 1
     e = config.evaluate
-    manifest = json.loads(paths.manifest.read_text(encoding="utf-8"))
+    try:
+        manifest = json.loads(paths.manifest.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as error:
+        print(f"{paths.manifest.name} is unreadable ({error}); run `evaluate --build --force` "
+              "to draft again.", file=sys.stderr)
+        return 1
     try:
         payload = freeze_draft(
             read_draft(paths.draft), manifest, _inputs(config),
@@ -288,6 +297,7 @@ def _evaluate(args: argparse.Namespace, config: Config, paths: EvalPaths) -> int
               "moved, so held-out questions may now be in training. Restore "
               f"{evalset.holdout_fraction}, or rebuild and re-freeze the eval set.", file=sys.stderr)
         return 1
+    clear_modal_leftover(paths.state)
     client = make_batch_client(config)
     ctx = _context(config, evalset)
     if not os.environ.get("OPENAI_API_KEY", "").strip():
@@ -306,9 +316,14 @@ def _evaluate(args: argparse.Namespace, config: Config, paths: EvalPaths) -> int
         for request in requests:
             projected[(request.key.split("|", 1)[0], name)] = {"text": ""}
     done_battles, done_checks = done_keys(read_records(paths.judgments), evalset.sha256, e.judge_model)
+    # A batch an interrupted run left pending is already paid for: collect it,
+    # never re-plan or re-price it.
+    pending_judge = pending_meta(paths.state, "judge") or {}
+    in_flight_battles, in_flight_checks = pending_keys(pending_judge)
     excluded = {"finetuned": ctx.excluded}
-    battles = plan_battles(evalset, projected, ctx.arms, excluded=excluded, done=done_battles)
-    checks = plan_confab(evalset, projected, ctx.arms, done=done_checks)
+    battles = plan_battles(evalset, projected, ctx.arms, excluded=excluded,
+                           done=done_battles | in_flight_battles)
+    checks = plan_confab(evalset, projected, ctx.arms, done=done_checks | in_flight_checks)
 
     for name, reason in ctx.skipped.items():
         print(f"Skipping the {name} arm: {reason}.")
@@ -336,10 +351,15 @@ def _evaluate(args: argparse.Namespace, config: Config, paths: EvalPaths) -> int
         if battles or checks:
             destinations.append("Anthropic: questions, ground truth and answers")
         print("Sends to " + "; ".join(destinations) + ".")
+        if pending_judge:
+            print("Also collecting the Claude batch an interrupted run left pending "
+                  "(already paid for).")
         if not args.yes and not _confirm("Go ahead? [y/N] "):
             print("Nothing sent.")
             return 0
-    elif pending_meta(paths.state, "judge") is None:
+    elif pending_judge:
+        print("Collecting the Claude batch an interrupted run left pending (already paid for).")
+    else:
         print("Nothing new to generate or judge.")
 
     if plan:
@@ -411,22 +431,32 @@ def _write_report(config: Config, paths: EvalPaths, evalset: Evalset, ctx: Conte
 
 
 def _report_only(config: Config, paths: EvalPaths) -> int:
+    name = leftover_adapter(paths.state)
+    if name:
+        print(f"Note: an adapter from an earlier run is still on Modal ({name}); the next "
+              f"`evaluate` deletes it, or delete it yourself: {removal_command(name)}")
     evalset = _load_evalset(paths)
     if evalset is None:
         return 1
     return _write_report(config, paths, evalset, _context(config, evalset))
 
 
-def _smoke(config: Config) -> int:
+def _smoke(args: argparse.Namespace, config: Config, paths: EvalPaths) -> int:
     e = config.evaluate
     if not modal_configured():
         print(MODAL_SETUP_HINT, file=sys.stderr)
         return 1
+    clear_modal_leftover(paths.state)
     adapter, _ = current_adapter(config.train.models_path)
     arms = {arm.name: arm for arm in build_arms(e, cheatsheet="", adapter=adapter)}
     names = ["base"] + (["finetuned"] if adapter is not None else [])
     print(f"Smoke test: {len(SMOKE_PROMPTS) * len(names)} answers from {e.hf_repo} on Modal "
-          f"({e.modal_gpu}); a few cents." + (" Includes the fine-tuned adapter." if adapter else ""))
+          f"({e.modal_gpu}); a few cents.")
+    print("Sends to Modal: two test questions"
+          + (" and your adapter (deleted after the run)." if adapter else "."))
+    if not args.yes and not _confirm("Go ahead? [y/N] "):
+        print("Nothing sent.")
+        return 0
     results = {}
     with make_vllm_generator(config, adapter) as generator:
         for name in names:

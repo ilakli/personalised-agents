@@ -272,6 +272,21 @@ def done_keys(
     return battles, confabs
 
 
+def pending_keys(meta: Mapping[str, dict]) -> tuple[set[tuple], set[tuple]]:
+    """What a batch still waiting on Claude covers, in done_keys' shapes, so a
+    re-run neither re-plans nor re-prices work that is already paid for."""
+    battles: set[tuple] = set()
+    confabs: set[tuple] = set()
+    for info in meta.values():
+        if info.get("kind") == "battle":
+            first, second = info["first"], info["second"]
+            battles.add((info["item"], first["arm"], first["fingerprint"],
+                         second["arm"], second["fingerprint"]))
+        elif info.get("kind") == "confabulation":
+            confabs.add((info["item"], info["arm"], info["fingerprint"]))
+    return battles, confabs
+
+
 def _words(text: str) -> set[str]:
     return set(WORD.findall(text.lower()))
 

@@ -70,3 +70,10 @@ def test_lock_defaults_to_train(tmp_path):
     with pytest.raises(LockHeld, match="another train process"):
         with TrainLock(lock_path):
             pass
+
+
+def test_records_with_unicode_line_separators_survive(tmp_path):
+    path = tmp_path / "answers.jsonl"
+    record = {"text": "one" + chr(0x2028) + "two" + chr(0x2029) + "three" + chr(0x85) + "four"}
+    append_records(path, [record, {"b": 2}])
+    assert read_records(path) == [record, {"b": 2}]

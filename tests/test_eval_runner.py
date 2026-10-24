@@ -146,3 +146,11 @@ def test_contamination_flags_near_duplicate_questions_only():
     ]
     assert contaminated_items(EVALSET, turns, 0.8) == {"interest-00"}
     assert contaminated_items(EVALSET, [], 0.8) == set()
+
+
+def test_user_turns_with_unicode_line_separators_survive(tmp_path):
+    path = tmp_path / "train.jsonl"
+    turn = "a" + chr(0x2028) + "b"
+    row = {"messages": [{"role": "user", "content": turn}, {"role": "assistant", "content": "c"}]}
+    path.write_text(json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8")
+    assert read_user_turns([path]) == [turn]

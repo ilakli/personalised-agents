@@ -173,3 +173,13 @@ def test_done_keys_ignore_other_judges_rubrics_and_evalsets():
 ])
 def test_title_hit(title, answer, hit):
     assert title_hit(title, answer) is hit
+
+
+def test_pending_keys_mirror_done_keys():
+    from personalised_agents.evaluate.judge import pending_keys
+
+    have = answers(ARMS3)
+    battles = plan_battles(EVALSET, have, ARMS3)[:2]
+    checks = plan_confab(EVALSET, have, ARMS3)[:1]
+    _, meta = build_judge_batch(battles, checks, EVALSET, have, model=JUDGE)
+    assert pending_keys(meta) == ({b.key() for b in battles}, set(checks))

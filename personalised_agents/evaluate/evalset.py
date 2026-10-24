@@ -264,7 +264,10 @@ def _check_item(raw, index: int, manifest_items: dict, seen: set, problems: list
         problems.append(f"{label}: family was changed (it must stay {expected['family']})")
         ok = False
     sources = raw.get("sources") or []
-    page_ids = [s.get("page") if isinstance(s, dict) else None for s in sources]
+    page_ids = (
+        [s.get("page") if isinstance(s, dict) else None for s in sources]
+        if isinstance(sources, list) else None
+    )
     if page_ids != expected["page_ids"]:
         problems.append(f"{label}: sources were changed (freeze checks them against the draft manifest)")
         ok = False
@@ -360,7 +363,10 @@ def write_evalset(payload: dict, path: str | Path) -> None:
 
 
 def load_evalset(path: str | Path) -> Evalset:
-    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    try:
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    except json.JSONDecodeError as error:
+        raise EvalsetError(f"{path} is not valid JSON ({error}); re-freeze with --force") from error
     try:
         expected = evalset_hash(raw)
     except (KeyError, TypeError, ValueError) as error:

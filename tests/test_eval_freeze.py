@@ -172,3 +172,17 @@ def test_an_evalset_edited_after_freezing_is_refused(tmp_path):
 def test_missing_evalset_raises_file_not_found(tmp_path):
     with pytest.raises(FileNotFoundError):
         load_evalset(tmp_path / "evalset.json")
+
+
+@pytest.mark.parametrize("value", [5, True, "abc"])
+def test_sources_of_the_wrong_type_are_a_problem_not_a_crash(value):
+    items = draft()
+    items[0]["sources"] = value
+    assert "interest-00: sources were changed" in problems(items)
+
+
+def test_an_evalset_that_is_not_json_is_refused(tmp_path):
+    path = tmp_path / "evalset.json"
+    path.write_text("{not json")
+    with pytest.raises(EvalsetError, match="not valid JSON"):
+        load_evalset(path)

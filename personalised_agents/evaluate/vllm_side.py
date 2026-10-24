@@ -11,6 +11,10 @@ from typing import Iterable
 # PEFT key mismatch that vllm#62224 fixes, hence remap_lora_key below.
 VLLM_VERSION = "0.32.0"
 MAX_MODEL_LEN = 16384
+# Public base weights only; reused across runs.
+HF_CACHE_VOLUME = "personalised-agents-hf-cache"
+# Personal: each run's adapter lives here only while that run lasts.
+ADAPTER_VOLUME = "personalised-agents-adapters"
 
 LORA_RANKS = (8, 16, 32, 64, 128, 256, 320, 512)
 PEFT_PREFIX = "base_model.model.model."

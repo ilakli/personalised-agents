@@ -7,7 +7,7 @@ import pytest
 import personalised_agents.evaluate.cli as evaluate_cli
 from personalised_agents.cli import main
 from personalised_agents.config import MissingSecretError
-from personalised_agents.evaluate.store import load_state, read_records
+from personalised_agents.evaluate.store import load_state, read_records, save_state
 from tests.eval_fakes import FakeBatchClient, FakeGenerator, page, write_corpus
 
 
@@ -55,7 +55,7 @@ def env(tmp_path, monkeypatch):
     ns = SimpleNamespace(
         tmp=tmp_path, config=tmp_path / "config.yaml", eval=tmp_path / "eval",
         batch=FakeBatchClient(), vllm=FakeGenerator("vllm"), gpt=FakeGenerator("gpt"),
-        factories=[],
+        factories=[], cleared=[],
     )
     corpus_dir, decisions = corpus(tmp_path)
     ns.corpus, ns.decisions = corpus_dir, decisions
@@ -73,6 +73,8 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(evaluate_cli, "make_vllm_generator", vllm_factory)
     monkeypatch.setattr(evaluate_cli, "make_gpt_generator", gpt_factory)
     monkeypatch.setattr(evaluate_cli, "modal_configured", lambda: True)
+    monkeypatch.setattr(evaluate_cli, "clear_modal_leftover",
+                        lambda state_path, **kwargs: ns.cleared.append(state_path), raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     return ns
 
@@ -309,25 +311,75 @@ def test_a_held_lock_refuses(env, capsys):
 # -- smoke -------------------------------------------------------------------
 
 def test_smoke_passes_on_the_base_model(env, capsys):
-    assert evaluate(env, "--smoke") == 0
+    assert evaluate(env, "--smoke", "--yes") == 0
     assert "Smoke test passed." in capsys.readouterr().out
     assert env.factories == [("vllm", None)]
 
 
 def test_smoke_checks_the_adapter_changes_answers(env, capsys):
     add_adapter(env)
-    assert evaluate(env, "--smoke") == 0
+    assert evaluate(env, "--smoke", "--yes") == 0
     assert env.factories[0][1].run_id == "run-1"
 
 
 def test_smoke_fails_when_the_adapter_changes_nothing(env, capsys):
     add_adapter(env)
     env.vllm = FakeGenerator("vllm", ignore_adapter=True)
-    assert evaluate(env, "--smoke") == 1
+    assert evaluate(env, "--smoke", "--yes") == 1
     assert "changed nothing" in capsys.readouterr().err
 
 
 def test_smoke_without_modal(env, monkeypatch, capsys):
     monkeypatch.setattr(evaluate_cli, "modal_configured", lambda: False)
-    assert evaluate(env, "--smoke") == 1
+    assert evaluate(env, "--smoke", "--yes") == 1
     assert "modal token new" in capsys.readouterr().err
+
+
+# -- review fixes ------------------------------------------------------------
+
+def test_every_run_clears_a_leftover_adapter_even_without_modal_work(env):
+    build_and_freeze(env)
+    assert evaluate(env, "--yes") == 0
+    env.cleared.clear()
+    assert evaluate(env, "--yes") == 0  # nothing new: no Modal app is opened
+    assert env.cleared == [env.eval / "state.json"]
+    assert evaluate(env, "--smoke", "--yes") == 0
+    assert len(env.cleared) == 2
+
+
+def test_report_warns_about_a_leftover_adapter(env, capsys):
+    build_and_freeze(env)
+    save_state(env.eval / "state.json", {"modal_adapter": "run-1-abc"})
+    capsys.readouterr()
+    assert evaluate(env, "--report") == 0
+    assert "modal volume rm personalised-agents-adapters /run-1-abc -r" in capsys.readouterr().out
+
+
+def test_collecting_an_interrupted_judge_batch_does_not_ask_to_pay_again(env, monkeypatch, capsys):
+    build_and_freeze(env)
+    env.batch.interrupt_wait = True
+    assert evaluate(env, "--yes") == 130
+
+    def no_prompt(question):
+        raise AssertionError("asked to pay for an already-paid batch")
+
+    monkeypatch.setattr("builtins.input", no_prompt)
+    capsys.readouterr()
+    assert evaluate(env) == 0
+    assert "already paid for" in capsys.readouterr().out
+    assert len(env.batch.submitted) == 2
+    assert sum(r["kind"] == "battle" for r in read_records(env.eval / "judgments.jsonl")) == 24
+
+
+def test_smoke_asks_before_sending(env, monkeypatch, capsys):
+    monkeypatch.setattr("builtins.input", lambda question: "n")
+    assert evaluate(env, "--smoke") == 0
+    assert env.factories == []
+    assert "Nothing sent." in capsys.readouterr().out
+
+
+def test_freeze_with_a_corrupt_manifest_explains(env, capsys):
+    assert evaluate(env, "--build", "--yes") == 0
+    (env.eval / "draft.manifest.json").write_text("{not json")
+    assert evaluate(env, "--freeze") == 1
+    assert "draft.manifest.json is unreadable" in capsys.readouterr().err

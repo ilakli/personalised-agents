@@ -129,7 +129,7 @@ def training_files(models_dir: str | Path, run_id: str) -> list[Path]:
 def read_user_turns(paths: Iterable[Path]) -> list[str]:
     turns: list[str] = []
     for path in paths:
-        for line in Path(path).read_text(encoding="utf-8").splitlines():
+        for line in Path(path).read_text(encoding="utf-8").split("\n"):  # not splitlines(): see store.read_records
             if not line.strip():
                 continue
             try:
