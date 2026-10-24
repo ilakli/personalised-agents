@@ -9,7 +9,7 @@ from pathlib import Path
 
 from personalised_agents.config import load_config
 from personalised_agents.curate.store import load_effective_decisions
-from personalised_agents.export.exporter import select, write_dataset, write_preferences
+from personalised_agents.export.exporter import ExportResult, select, write_dataset, write_preferences
 from personalised_agents.synthesize.candidates import read_candidates
 from personalised_agents.synthesize.inputs import load_bundle, vetoed_page_ids
 
@@ -27,24 +27,36 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     parser.set_defaults(func=run)
 
 
-def run(args: argparse.Namespace) -> int:
-    synth = load_config(args.config).synthesize
-    candidates_path = Path(args.candidates or synth.candidates_path)
+def select_from_files(
+    candidates_path: str | Path,
+    corpus_dir: str | Path,
+    decisions_path: str | Path,
+    *,
+    holdout_fraction: float,
+) -> ExportResult | None:
+    """What export would keep, edit, drop or still need reviewed — read from
+    the files, written nowhere. Also used by `personalised-agents status`."""
     candidates = read_candidates(candidates_path)
     if not candidates:
-        print(f"No candidates at {candidates_path}; run synthesize first.", file=sys.stderr)
-        return 1
-
-    bundle = load_bundle(
-        args.corpus_dir, args.decisions, holdout_fraction=synth.holdout_fraction
-    )
+        return None
+    bundle = load_bundle(corpus_dir, decisions_path, holdout_fraction=holdout_fraction)
     pages_by_id = {p.page_id: p for p in bundle.pages}
-    veto_ids = vetoed_page_ids(args.corpus_dir, args.decisions)
+    veto_ids = vetoed_page_ids(corpus_dir, decisions_path)
     narratives = list(bundle.cluster_narratives.values())
     if bundle.global_narrative:
         narratives.append(bundle.global_narrative)
-    decisions = load_effective_decisions(args.decisions)
-    result = select(candidates, decisions, pages_by_id, vetoed_page_ids=veto_ids, narratives=narratives)
+    decisions = load_effective_decisions(decisions_path)
+    return select(candidates, decisions, pages_by_id, vetoed_page_ids=veto_ids, narratives=narratives)
+
+
+def run(args: argparse.Namespace) -> int:
+    synth = load_config(args.config).synthesize
+    candidates_path = Path(args.candidates or synth.candidates_path)
+    result = select_from_files(candidates_path, args.corpus_dir, args.decisions,
+                               holdout_fraction=synth.holdout_fraction)
+    if result is None:
+        print(f"No candidates at {candidates_path}; run synthesize first.", file=sys.stderr)
+        return 1
 
     dataset_path = Path(args.dataset or synth.dataset_path)
     preferences_path = Path(args.preferences or synth.preferences_path)

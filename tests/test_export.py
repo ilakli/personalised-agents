@@ -314,3 +314,18 @@ def test_edit_referencing_a_page_absent_from_pages_by_id_bounces():
     result = select([c], as_map(decision(c, "edit", payload={"messages": edited})), PAGES)
     assert result.dataset == ()
     assert result.counts["bounced_edits"] == 1
+
+
+def test_select_from_files_counts_what_export_would_do(tmp_path):
+    from personalised_agents.export.cli import select_from_files
+    from personalised_agents.synthesize.candidates import write_candidates
+
+    corpus = tmp_path / "corpus"
+    write_page(PAGE, corpus / "pages")
+    write_candidates([cand(flags=["low-grounding"]), cand(answer=LONG + " More.")], tmp_path / "cands.jsonl")
+    result = select_from_files(tmp_path / "cands.jsonl", corpus, tmp_path / "decisions.jsonl",
+                               holdout_fraction=0)
+    assert result.counts["needs_review"] == 1
+    assert result.counts["auto_accepted"] == 1
+    assert select_from_files(tmp_path / "none.jsonl", corpus, tmp_path / "decisions.jsonl",
+                             holdout_fraction=0) is None
