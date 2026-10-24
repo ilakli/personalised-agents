@@ -5,6 +5,7 @@ from personalised_agents.enrich.intent_validate import (
     digit_tokens,
     is_date_token,
     number_allowed,
+    split_sentences,
     validate_intent,
 )
 
@@ -102,3 +103,19 @@ def test_global_bundle_allows_only_numbers_from_source_narratives():
     assert validate_intent(ok, bundle, max_sentences=5) == []
     bad = fields(narrative="A 999 [repeat visits: 231]. B [repeat visits: 231]. C [repeat visits: 231].", evidence_tags=["repeat visits: 231"])
     assert "bad-number" in validate_intent(bad, bundle, max_sentences=5)
+
+
+def test_split_sentences_never_splits_inside_a_tag_or_before_a_lowercase_word():
+    assert split_sentences("A b [t: X. Y]. C d. E f [u].") == ["A b [t: X. Y].", "C d.", "E f [u]."]
+    assert split_sentences("Into ACME. for coats [t]. Next one [u]!") == ["Into ACME. for coats [t].", "Next one [u]!"]
+    assert split_sentences("  ") == []
+
+
+def test_a_full_stop_inside_a_tag_or_a_brand_name_does_not_fail_validation():
+    narrative = (
+        "You also shop at ACME. for coats and boots [trail: Coats | ACME. (GB) > Other]. "
+        "Sessions are short but frequent [median dwell: 90s]. "
+        "Interest has risen since spring [rising since 2026-03]."
+    )
+    tags = ["trail: Coats | ACME. (GB) > Other", "median dwell: 90s", "rising since 2026-03"]
+    assert validate_intent(fields(narrative=narrative, evidence_tags=tags), BUNDLE) == []

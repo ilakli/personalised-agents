@@ -13,7 +13,6 @@ from personalised_agents.enrich.intent import STAGES
 DATE_TOKEN = re.compile(r"^(19|20)\d{2}(-\d{2}(-\d{2})?)?$")
 SINCE_FORMAT = re.compile(r"^\d{4}-\d{2}$")
 TAG_IN_TEXT = re.compile(r"\[([^\]]*)\]")
-SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
 STRIP_CHARS = "[](),.;:!?%\"'"
 
 
@@ -85,6 +84,29 @@ def allowed_numbers(bundle: dict) -> set[str]:
     return allowed
 
 
+def split_sentences(text: str) -> list[str]:
+    """A sentence ends at . ! or ? followed by whitespace and a word that does
+    not start lowercase (or by the end) — and never inside a [tag]. So a tag
+    like "[trail: Boots | ACME. (GB)]" or a brand mid-sentence ("into ACME. for
+    coats") does not split one; a genuinely untagged sentence still stands
+    alone and is caught."""
+    sentences: list[str] = []
+    start = depth = 0
+    for index, char in enumerate(text):
+        if char == "[":
+            depth += 1
+        elif char == "]":
+            depth = max(0, depth - 1)
+        elif char in ".!?" and depth == 0:
+            rest = text[index + 1:]
+            following = rest.lstrip()
+            if rest[:1].isspace() and not following[:1].islower():
+                sentences.append(text[start:index + 1].strip())
+                start = index + 1
+    sentences.append(text[start:].strip())
+    return [sentence for sentence in sentences if sentence]
+
+
 def validate_intent(fields: dict, bundle: dict, *, max_sentences: int = 6) -> list[str]:
     problems: list[str] = []
     if not isinstance(fields.get("active"), bool):
@@ -99,7 +121,7 @@ def validate_intent(fields: dict, bundle: dict, *, max_sentences: int = 6) -> li
         tags = []
     narrative = str(fields.get("narrative", "")).strip()
 
-    sentences = [s for s in SENTENCE_SPLIT.split(narrative) if s.strip()]
+    sentences = split_sentences(narrative)
     if not 3 <= len(sentences) <= max_sentences:
         problems.append("sentence-count")
     if any(not TAG_IN_TEXT.search(s) for s in sentences):
