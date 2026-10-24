@@ -5,13 +5,17 @@ module is pure; the batch round trip lives in the CLI."""
 from __future__ import annotations
 
 import json
+import os
+from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
 
 import yaml
 
+from personalised_agents.curate.store import item_id
 from personalised_agents.enrich.fetch import PageRecord
-from personalised_agents.evaluate.sources import EvalInputs, SourceSpec
+from personalised_agents.evaluate.sources import FAMILIES, EvalInputs, SourceSpec, distinct_unseen
 from personalised_agents.synthesize.prompts import SELF_QUESTIONS
 
 MAX_PROMPT_CHARS = 2000
@@ -204,3 +208,177 @@ def build_manifest(
             for spec in specs
         },
     }
+
+
+class EvalsetError(RuntimeError):
+    """evalset.json exists but cannot be trusted."""
+
+
+@dataclass(frozen=True)
+class EvalItem:
+    id: str
+    family: str
+    prompt: str
+    sources: tuple[dict, ...]
+    clusters: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Evalset:
+    sha256: str
+    frozen_at: str
+    holdout_fraction: float
+    global_narrative: str
+    items: tuple[EvalItem, ...]
+
+
+def evalset_hash(payload: dict) -> str:
+    return item_id({
+        "version": payload["version"],
+        "holdout_fraction": repr(float(payload["holdout_fraction"])),
+        "global_narrative": payload["global_narrative"],
+        "items": payload["items"],
+    })
+
+
+def _check_item(raw, index: int, manifest_items: dict, seen: set, problems: list) -> dict | None:
+    if not isinstance(raw, dict):
+        problems.append(f"item {index}: not a mapping (each item starts with '- id:')")
+        return None
+    label = str(raw.get("id") or f"item {index}")
+    missing = [key for key in ("id", "family", "prompt") if key not in raw]
+    if missing:
+        problems.append(f"{label}: missing {', '.join(missing)}")
+        return None
+    item_key = str(raw["id"])
+    expected = manifest_items.get(item_key)
+    if expected is None:
+        problems.append(f"{label}: id is not in the draft manifest (ids cannot be changed)")
+        return None
+    if item_key in seen:
+        problems.append(f"{label}: appears twice")
+        return None
+    seen.add(item_key)
+    ok = True
+    if raw["family"] != expected["family"]:
+        problems.append(f"{label}: family was changed (it must stay {expected['family']})")
+        ok = False
+    sources = raw.get("sources") or []
+    page_ids = [s.get("page") if isinstance(s, dict) else None for s in sources]
+    if page_ids != expected["page_ids"]:
+        problems.append(f"{label}: sources were changed (freeze checks them against the draft manifest)")
+        ok = False
+    prompt = raw["prompt"]
+    if not isinstance(prompt, str):
+        problems.append(f"{label}: prompt must be text")
+        return None
+    prompt = prompt.strip()
+    if not prompt:
+        problems.append(f"{label}: prompt is empty")
+        ok = False
+    elif len(prompt) > MAX_PROMPT_CHARS:
+        problems.append(f"{label}: prompt is longer than {MAX_PROMPT_CHARS} characters")
+        ok = False
+    if not ok:
+        return None
+    return {"id": item_key, "family": expected["family"], "prompt": prompt,
+            "page_ids": expected["page_ids"], "clusters": expected["clusters"]}
+
+
+def freeze_draft(
+    draft: list,
+    manifest: dict,
+    inputs: EvalInputs,
+    *,
+    min_per_family: int,
+    unseen_max_similarity: float,
+    holdout_fraction: float,
+    frozen_at: str,
+) -> dict:
+    problems: list[str] = []
+    if not inputs.global_narrative:
+        problems.append("no reviewed global narrative: run enrich --intent and review it first")
+    train_ids = {p.page_id for p in inputs.train_pages}
+    held_ids = {p.page_id for p in inputs.heldout_pages}
+    distinct_ids = {p.page_id for p in distinct_unseen(inputs, unseen_max_similarity)}
+    manifest_items = manifest.get("items", {})
+    seen: set[str] = set()
+    checked = []
+    for index, raw in enumerate(draft, 1):
+        item = _check_item(raw, index, manifest_items, seen, problems)
+        if item is None:
+            continue
+        ids = set(item["page_ids"])
+        if item["family"] == "recall_seen":
+            if not ids <= train_ids:
+                problems.append(f"{item['id']}: a source is no longer a training page")
+                continue
+        elif not ids <= held_ids:
+            problems.append(f"{item['id']}: a source is no longer held out")
+            continue
+        if item["family"] == "recall_unseen" and not ids <= distinct_ids:
+            problems.append(f"{item['id']}: its source now resembles a training page")
+            continue
+        checked.append(item)
+    counts = Counter(item["family"] for item in checked)
+    for family in FAMILIES:
+        if counts[family] < min_per_family:
+            problems.append(
+                f"{family} has {counts[family]} item(s); at least {min_per_family} needed "
+                "(evaluate.min_per_family)"
+            )
+    if problems:
+        raise FreezeError(problems)
+
+    order = {family: rank for rank, family in enumerate(FAMILIES)}
+    checked.sort(key=lambda item: (order[item["family"]], item["id"]))
+    items = []
+    for item in checked:
+        sources = []
+        for page_id in item["page_ids"]:
+            found = inputs.page(page_id)
+            sources.append({"page_id": page_id, "title": found.title, "summary": found.summary})
+        items.append({"id": item["id"], "family": item["family"], "prompt": item["prompt"],
+                      "sources": sources, "clusters": list(item["clusters"])})
+    payload = {
+        "version": 1,
+        "frozen_at": frozen_at,
+        "holdout_fraction": holdout_fraction,
+        "global_narrative": inputs.global_narrative,
+        "items": items,
+    }
+    payload["sha256"] = evalset_hash(payload)
+    return payload
+
+
+def write_evalset(payload: dict, path: str | Path) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(payload, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def load_evalset(path: str | Path) -> Evalset:
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    try:
+        expected = evalset_hash(raw)
+    except (KeyError, TypeError, ValueError) as error:
+        raise EvalsetError(f"{path} is malformed ({error}); re-freeze with --force") from error
+    if raw.get("sha256") != expected:
+        raise EvalsetError(
+            f"{path} was edited after freezing; edit draft.yaml and re-freeze with --force instead"
+        )
+    return Evalset(
+        sha256=raw["sha256"],
+        frozen_at=raw.get("frozen_at", ""),
+        holdout_fraction=float(raw["holdout_fraction"]),
+        global_narrative=raw["global_narrative"],
+        items=tuple(
+            EvalItem(
+                id=item["id"], family=item["family"], prompt=item["prompt"],
+                sources=tuple(item["sources"]), clusters=tuple(item["clusters"]),
+            )
+            for item in raw["items"]
+        ),
+    )
