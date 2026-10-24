@@ -34,25 +34,32 @@ class BatchClient(Protocol):
 
 
 class AnthropicBatchClient:
-    def __init__(self, poll_seconds: int = 30) -> None:
-        require_env("ANTHROPIC_API_KEY")
-        import anthropic
+    def __init__(self, poll_seconds: int = 30, *, sdk: Any = None) -> None:
+        if sdk is None:
+            require_env("ANTHROPIC_API_KEY")
+            import anthropic
 
-        self._client = anthropic.Anthropic()
+            sdk = anthropic.Anthropic()
+        self._client = sdk
         self._poll_seconds = poll_seconds
 
-    def run(self, requests: list[dict]) -> dict[str, str]:
-        if not requests:
-            return {}
-        batch = self._client.messages.batches.create(requests=requests)
+    def submit(self, requests: list[dict]) -> str:
+        return self._client.messages.batches.create(requests=requests).id
+
+    def wait(self, batch_id: str) -> dict[str, str]:
         while True:
-            status = self._client.messages.batches.retrieve(batch.id)
+            status = self._client.messages.batches.retrieve(batch_id)
             if status.processing_status == "ended":
                 break
             time.sleep(self._poll_seconds)
 
         texts: dict[str, str] = {}
-        for entry in self._client.messages.batches.results(batch.id):
+        for entry in self._client.messages.batches.results(batch_id):
             if entry.result.type == "succeeded":
                 texts[entry.custom_id] = extract_text(entry.result.message)
         return texts
+
+    def run(self, requests: list[dict]) -> dict[str, str]:
+        if not requests:
+            return {}
+        return self.wait(self.submit(requests))
