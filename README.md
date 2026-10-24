@@ -50,6 +50,15 @@ expected to be in the low tens of dollars.
 
     uv sync
 
+Where am I? At any point:
+
+    uv run personalised-agents status
+
+lists the four phases — curate data, prepare evals, train, compare — with
+each step's state and the one thing to do next (and what it costs and
+sends). `personalised-agents curate` opens on a pipeline tab showing the
+same thing; review steps link straight to their tab.
+
 Stage 1 — read your local browser history into `data/history.jsonl`:
 
     uv run personalised-agents extract

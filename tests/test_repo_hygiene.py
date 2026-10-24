@@ -63,3 +63,9 @@ def test_agent_docs_exist_and_point_to_each_other():
     for reuse in ("claude_batch", "NO_THINKING", "evaluate/batches", "evaluate/store",
                   "curate/store", "TrainLock", "pipeline/status", "guardedKey"):
         assert reuse in decomposition
+
+
+def test_readme_documents_status_and_the_pipeline_tab():
+    readme = (REPO / "README.md").read_text()
+    assert "uv run personalised-agents status" in readme
+    assert "pipeline tab" in readme
