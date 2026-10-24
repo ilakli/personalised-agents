@@ -1,3 +1,6 @@
+import sys
+from pathlib import Path
+
 import personalised_agents.curate.cli as curate_cli
 from personalised_agents.cli import build_parser, main
 
@@ -99,6 +102,8 @@ def test_run_spawns_server_and_opens_browser(monkeypatch, tmp_path, capsys):
     assert code == 0
     assert "npm" in spawned["cmd"][0]
     assert spawned["env"]["CURATE_TOKEN"]
+    assert spawned["env"]["PA_PYTHON"] == sys.executable
+    assert spawned["env"]["PA_REPO_ROOT"] == str(Path.cwd())
     assert opened and opened[0].startswith("http://127.0.0.1:5000/?token=")
 
 

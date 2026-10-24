@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { join } from "node:path";
 import { domainsQueue, examplesQueue, intentQueue, pagesQueue } from "./queue";
+import { keyPresence } from "./keys";
 import { hostGuard, tokenGuard } from "./security";
 import { appendDecision, type Decision } from "./store";
 
@@ -48,13 +49,30 @@ function validDecision(d: unknown): d is Decision {
   return true;
 }
 
-export function makeApp(options: { dataDir: string; token: string; distDir?: string }): Hono {
-  const { dataDir, token, distDir } = options;
+export function makeApp(options: {
+  dataDir: string;
+  token: string;
+  distDir?: string;
+  pipeline?: () => Promise<unknown>;
+  env?: NodeJS.ProcessEnv;
+}): Hono {
+  const { dataDir, token, distDir, pipeline, env } = options;
   const app = new Hono();
   app.use("*", hostGuard());
   app.use("/api/*", tokenGuard(token));
 
   app.get("/api/health", (c) => c.json({ ok: true }));
+
+  app.get("/api/pipeline", async (c) => {
+    if (!pipeline) return c.json({ error: "pipeline status is not available in this server" }, 503);
+    try {
+      return c.json(await pipeline());
+    } catch (error) {
+      return c.json({ error: (error as Error).message }, 500);
+    }
+  });
+
+  app.get("/api/keys", (c) => c.json(keyPresence(env ?? process.env)));
 
   app.get("/api/queue/:mode", (c) => {
     const mode = c.req.param("mode");

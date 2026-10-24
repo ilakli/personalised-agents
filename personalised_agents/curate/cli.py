@@ -89,7 +89,14 @@ def run(args: argparse.Namespace) -> int:
             return 1
 
     token = generate_token()
-    env = {**os.environ, "CURATE_TOKEN": token}
+    env = {
+        **os.environ,
+        "CURATE_TOKEN": token,
+        # The server runs `status` (and, later, stages) with this venv's
+        # Python, from the directory curate was started in.
+        "PA_PYTHON": sys.executable,
+        "PA_REPO_ROOT": str(Path.cwd()),
+    }
     child = subprocess.Popen(
         [
             "npm", "run", "serve", "--",

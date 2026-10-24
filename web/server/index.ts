@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { dirname, join, relative } from "node:path";
 import { makeApp } from "./app";
+import { makeStatusProvider } from "./pipeline";
 
 const { values } = parseArgs({
   options: {
@@ -20,7 +21,12 @@ if (!dataDir || !token) {
 
 // serveStatic roots are resolved relative to process.cwd(); keep it relative.
 const distDir = relative(process.cwd(), join(dirname(fileURLToPath(import.meta.url)), "..", "dist"));
-const app = makeApp({ dataDir, token, distDir });
+// `personalised-agents curate` passes the venv's interpreter and the repo
+// root, so pipeline status runs the same Python, from the same directory.
+const python = process.env.PA_PYTHON;
+const repoRoot = process.env.PA_REPO_ROOT;
+const pipeline = python && repoRoot ? makeStatusProvider({ python, repoRoot }) : undefined;
+const app = makeApp({ dataDir, token, distDir, pipeline });
 
 const server = serve(
   { fetch: app.fetch, hostname: "127.0.0.1", port: Number(values.port) },
