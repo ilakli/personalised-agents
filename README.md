@@ -18,8 +18,15 @@ After you approve:
   intent narratives you kept or edited, if you generated them) for
   fine-tuning — only after you confirm the upload. Once the trained adapter
   is downloaded, `train` deletes the uploaded files, the trained model and
-  the job record from Together. No inference runs there: the model is
-  served on your machine.
+  the job record from Together. No inference runs there.
+- **Modal** (only when you run `evaluate`) receives the eval questions, the
+  cheat sheet (your profile and reviewed narratives) and, for the length of
+  one run, your trained adapter — it is deleted from Modal when the run
+  ends. The open-weight arms run there on a rented GPU.
+- **OpenAI** (only if `OPENAI_API_KEY` is set when you run `evaluate`)
+  receives the eval questions, for the GPT comparison arm.
+- **Anthropic**, during `evaluate`, also receives the summaries of the pages
+  the questions are drawn from, and every arm's answers for judging.
 
 Your raw history, and any domain you veto, never leaves the machine. All
 personal artifacts live in `data/`, which is gitignored.
@@ -37,6 +44,7 @@ expected to be in the low tens of dollars.
 | synthesize | a few dollars (Sonnet, batched) |
 | export | free (local) |
 | train | $4 — Together's per-job minimum (a ~3,000-example set costs less than that in tokens) |
+| evaluate | ~$5–15 per full benchmark: Claude judge (batched), GPT answers, Modal GPU (~$1, often inside Modal's free monthly credits) |
 
 ## Quick start
 
@@ -165,9 +173,31 @@ everything uploaded is deleted from Together.
     --force         # train again on an unchanged dataset and config
     --yes           # skip the confirmation prompt
 
-Together no longer offers serverless LoRA inference, so the adapter runs
-locally: the evaluate stage serves it, the base model and the comparison
-arms from one quantized base on your machine.
+Stage 5 — evaluate: an arena of four arms on a frozen set of ~120 questions
+drawn from pages held out of training. **base** (Qwen3.5-4B), **finetuned**
+(base + your adapter), **cheatsheet** (base with your profile and narratives
+in its prompt — the control: does the fine-tune beat simply being told about
+you?) and **gpt** (OpenAI, for a frontier reference). Claude judges every pair
+blind, in both orders, and the report ranks the arms on a Bradley–Terry
+leaderboard. Build it *before* training: three arms need no fine-tune, and
+the report warns if the benchmark cannot tell personalised answers apart.
+
+    uv run modal token new                      # once
+    export ANTHROPIC_API_KEY=...                # judge and question drafting
+    export OPENAI_API_KEY=...                   # optional: the gpt arm
+
+    personalised-agents evaluate --build        # Claude drafts data/eval/draft.yaml
+    # edit the draft: delete or reword questions
+    personalised-agents evaluate --freeze       # validate and lock the eval set
+    personalised-agents evaluate --smoke        # a few cents: checks the Modal setup
+    personalised-agents evaluate                # generate, judge, report
+
+Re-run `personalised-agents evaluate` after `train`: only the fine-tuned
+arm's answers and battles are new. Every step shows an estimate first
+(`--yes` skips the prompt), resumes after Ctrl-C, and `--report`
+re-renders `data/eval/report.md` without calling anything. After a
+training run, `evaluate --smoke` also checks that the adapter actually
+changes the model's answers.
 
 ## License
 

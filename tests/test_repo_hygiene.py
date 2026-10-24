@@ -37,3 +37,13 @@ def test_readme_documents_the_train_step():
     assert "TOGETHER_API_KEY" in readme
     assert "--keep-remote" in readme
     assert "data/models.json" in readme
+
+
+def test_readme_documents_the_evaluate_step():
+    readme = (REPO / "README.md").read_text()
+    assert "personalised-agents evaluate --build" in readme
+    assert "evaluate --freeze" in readme
+    assert "evaluate --smoke" in readme
+    assert "modal token new" in readme
+    assert "OPENAI_API_KEY" in readme
+    assert "**Modal**" in readme and "**OpenAI**" in readme

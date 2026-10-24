@@ -55,8 +55,8 @@ synthesize:
   seed: 7
 
 train:
-  # Together AI LoRA fine-tune. The adapter is downloaded and run locally
-  # (Together discontinued serverless LoRA inference).
+  # Together AI LoRA fine-tune. The adapter is downloaded; evaluate serves it
+  # on Modal (Together discontinued serverless LoRA inference).
   base_model: Qwen/Qwen3.5-4B
   epochs: 3
   # Write as a decimal: PyYAML reads 1e-4 as a string.
