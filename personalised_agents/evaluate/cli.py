@@ -17,7 +17,6 @@ import os
 import sys
 from collections import Counter
 from contextlib import ExitStack
-from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -27,9 +26,7 @@ from personalised_agents.evaluate.arms import (
     OPENAI,
     VLLM,
     AdapterInfo,
-    Arm,
     build_arms,
-    cheatsheet_text,
     current_adapter,
     messages_for,
     strip_think,
@@ -45,7 +42,7 @@ from personalised_agents.evaluate.backends import (
     removal_command,
 )
 from personalised_agents.evaluate.batches import clear_batch, pending_meta, run_batch
-from personalised_agents.evaluate.costs import estimate_drafting, estimate_run
+from personalised_agents.evaluate.costs import estimate_drafting
 from personalised_agents.evaluate.evalset import (
     Evalset,
     EvalsetError,
@@ -63,22 +60,14 @@ from personalised_agents.evaluate.judge import (
     build_judge_batch,
     done_keys,
     judgment_records,
-    pending_keys,
     plan_battles,
     plan_confab,
 )
+from personalised_agents.evaluate.planning import Context, load_context, plan_run
 from personalised_agents.evaluate.report import ReportData, build_report
-from personalised_agents.evaluate.runner import (
-    contaminated_items,
-    current_answers,
-    plan_generation,
-    read_user_turns,
-    request_seed,
-    run_generation,
-    training_files,
-)
+from personalised_agents.evaluate.runner import current_answers, request_seed, run_generation
 from personalised_agents.evaluate.sources import FAMILIES, SourceSpec, draw_sources, load_inputs
-from personalised_agents.evaluate.store import EvalPaths, append_records, read_records
+from personalised_agents.evaluate.store import EvalPaths, append_records, read_records, save_state
 from personalised_agents.train.runs import LockHeld, TrainLock
 
 SMOKE_PROMPTS = ("Say hello in five words.", "What is 2 + 2? Answer in one sentence.")
@@ -247,15 +236,6 @@ def _freeze(args: argparse.Namespace, config: Config, paths: EvalPaths) -> int:
 
 # -- running -------------------------------------------------------------------
 
-@dataclass
-class Context:
-    arms: list[Arm]
-    adapter: AdapterInfo | None
-    skipped: dict[str, str]
-    excluded: set[str]
-    contamination_note: str | None
-
-
 def _load_evalset(paths: EvalPaths) -> Evalset | None:
     try:
         return load_evalset(paths.evalset)
@@ -265,25 +245,6 @@ def _load_evalset(paths: EvalPaths) -> Evalset | None:
     except EvalsetError as error:
         print(str(error), file=sys.stderr)
     return None
-
-
-def _context(config: Config, evalset: Evalset) -> Context:
-    inputs = _inputs(config)
-    sheet = cheatsheet_text(inputs.profile, inputs.cluster_narratives, inputs.cluster_labels,
-                            inputs.global_narrative)
-    adapter, reason = current_adapter(config.train.models_path)
-    arms = build_arms(config.evaluate, cheatsheet=sheet, adapter=adapter)
-    skipped = {"finetuned": reason} if adapter is None else {}
-    excluded: set[str] = set()
-    note = None
-    if adapter is not None:
-        files = training_files(config.train.models_dir, adapter.run_id)
-        if files:
-            excluded = contaminated_items(evalset, read_user_turns(files),
-                                          config.evaluate.contamination_threshold)
-        else:
-            note = f"contamination check skipped: no train.jsonl for run {adapter.run_id}"
-    return Context(arms, adapter, skipped, excluded, note)
 
 
 def _evaluate(args: argparse.Namespace, config: Config, paths: EvalPaths) -> int:
@@ -299,31 +260,12 @@ def _evaluate(args: argparse.Namespace, config: Config, paths: EvalPaths) -> int
         return 1
     clear_modal_leftover(paths.state)
     client = make_batch_client(config)
-    ctx = _context(config, evalset)
-    if not os.environ.get("OPENAI_API_KEY", "").strip():
-        ctx.skipped["gpt"] = "OPENAI_API_KEY is not set"
-    by_name = {arm.name: arm for arm in ctx.arms}
-    answers = current_answers(read_records(paths.answers), evalset.sha256, ctx.arms)
-    plan = plan_generation(evalset, ctx.arms, answers, skip=set(ctx.skipped))
-    vllm_count = sum(len(r) for name, r in plan.items() if by_name[name].backend == VLLM)
-    gpt_count = len(plan.get("gpt", []))
-    if vllm_count and not modal_configured():
+    run = plan_run(config, paths, evalset,
+                   gpt_available=bool(os.environ.get("OPENAI_API_KEY", "").strip()))
+    ctx, plan, battles, checks = run.ctx, run.plan, run.battles, run.checks
+    if run.vllm_count and not modal_configured():
         print(MODAL_SETUP_HINT, file=sys.stderr)
         return 1
-
-    projected = dict(answers)
-    for name, requests in plan.items():
-        for request in requests:
-            projected[(request.key.split("|", 1)[0], name)] = {"text": ""}
-    done_battles, done_checks = done_keys(read_records(paths.judgments), evalset.sha256, e.judge_model)
-    # A batch an interrupted run left pending is already paid for: collect it,
-    # never re-plan or re-price it.
-    pending_judge = pending_meta(paths.state, "judge") or {}
-    in_flight_battles, in_flight_checks = pending_keys(pending_judge)
-    excluded = {"finetuned": ctx.excluded}
-    battles = plan_battles(evalset, projected, ctx.arms, excluded=excluded,
-                           done=done_battles | in_flight_battles)
-    checks = plan_confab(evalset, projected, ctx.arms, done=done_checks | in_flight_checks)
 
     for name, reason in ctx.skipped.items():
         print(f"Skipping the {name} arm: {reason}.")
@@ -332,9 +274,8 @@ def _evaluate(args: argparse.Namespace, config: Config, paths: EvalPaths) -> int
     if ctx.excluded:
         print(f"{len(ctx.excluded)} question(s) closely match a training question and are left "
               "out of the fine-tuned arm's battles.")
-    if plan or battles or checks:
-        estimate = estimate_run(vllm_answers=vllm_count, gpt_answers=gpt_count,
-                                battles=len(battles), confab_checks=len(checks), config=e)
+    if run.has_work:
+        estimate = run.estimate
         print(f"Eval set {evalset.sha256[:12]}: {len(evalset.items)} questions.")
         for name, requests in plan.items():
             print(f"  generate {len(requests):>4} answers: {name}")
@@ -342,22 +283,22 @@ def _evaluate(args: argparse.Namespace, config: Config, paths: EvalPaths) -> int
         print(f"Cost: ~${estimate.total:.2f} (Modal ~${estimate.modal_usd:.2f}, OpenAI "
               f"~${estimate.gpt_usd:.2f}, Claude ~${estimate.judge_usd:.2f}; an estimate)")
         destinations = []
-        if vllm_count:
+        if run.vllm_count:
             extra = "".join([", the cheat sheet" if "cheatsheet" in plan else "",
                              ", your adapter (deleted after the run)" if "finetuned" in plan else ""])
             destinations.append(f"Modal: questions{extra}")
-        if gpt_count:
+        if run.gpt_count:
             destinations.append("OpenAI: questions")
         if battles or checks:
             destinations.append("Anthropic: questions, ground truth and answers")
         print("Sends to " + "; ".join(destinations) + ".")
-        if pending_judge:
+        if run.pending_judge:
             print("Also collecting the Claude batch an interrupted run left pending "
                   "(already paid for).")
         if not args.yes and not _confirm("Go ahead? [y/N] "):
             print("Nothing sent.")
             return 0
-    elif pending_judge:
+    elif run.pending_judge:
         print("Collecting the Claude batch an interrupted run left pending (already paid for).")
     else:
         print("Nothing new to generate or judge.")
@@ -438,7 +379,7 @@ def _report_only(config: Config, paths: EvalPaths) -> int:
     evalset = _load_evalset(paths)
     if evalset is None:
         return 1
-    return _write_report(config, paths, evalset, _context(config, evalset))
+    return _write_report(config, paths, evalset, load_context(config, evalset))
 
 
 def _smoke(args: argparse.Namespace, config: Config, paths: EvalPaths) -> int:
@@ -483,5 +424,10 @@ def _smoke(args: argparse.Namespace, config: Config, paths: EvalPaths) -> int:
         print("The adapter changed nothing: the fine-tuned answers equal base's, so vLLM is "
               "probably not applying the LoRA (see evaluate/vllm_side.py).", file=sys.stderr)
         ok = False
+    save_state(paths.smoke, {
+        "passed": ok,
+        "adapter_sha256": adapter.sha256 if adapter is not None else None,
+        "at": _now(),
+    })
     print("Smoke test passed." if ok else "Smoke test failed.")
     return 0 if ok else 1

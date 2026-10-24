@@ -6,8 +6,10 @@ import pytest
 
 import personalised_agents.evaluate.cli as evaluate_cli
 from personalised_agents.cli import main
-from personalised_agents.config import MissingSecretError
-from personalised_agents.evaluate.store import load_state, read_records, save_state
+from personalised_agents.config import MissingSecretError, load_config
+from personalised_agents.evaluate.evalset import load_evalset
+from personalised_agents.evaluate.planning import plan_run
+from personalised_agents.evaluate.store import EvalPaths, load_state, read_records, save_state
 from tests.eval_fakes import FakeBatchClient, FakeGenerator, page, write_corpus
 
 
@@ -383,3 +385,40 @@ def test_freeze_with_a_corrupt_manifest_explains(env, capsys):
     (env.eval / "draft.manifest.json").write_text("{not json")
     assert evaluate(env, "--freeze") == 1
     assert "draft.manifest.json is unreadable" in capsys.readouterr().err
+
+
+# -- planning and smoke records ------------------------------------------------
+
+def test_plan_run_counts_what_a_run_would_do(env):
+    build_and_freeze(env)
+    config = load_config(env.config)
+    paths = EvalPaths(env.eval)
+    evalset = load_evalset(paths.evalset)
+    run = plan_run(config, paths, evalset, gpt_available=False)
+    assert set(run.plan) == {"base", "cheatsheet"}
+    assert (run.vllm_count, run.gpt_count) == (24, 0)
+    assert run.ctx.skipped["gpt"] == "OPENAI_API_KEY is not set"
+    assert (len(run.battles), len(run.checks)) == (24, 4)
+    assert run.has_work and run.estimate.total > 0
+    assert evaluate(env, "--yes") == 0
+    assert not plan_run(config, paths, evalset, gpt_available=False).has_work
+
+
+def test_smoke_records_a_pass(env):
+    assert evaluate(env, "--smoke", "--yes") == 0
+    record = json.loads((env.eval / "smoke.json").read_text())
+    assert record["passed"] is True and record["adapter_sha256"] is None and record["at"]
+
+
+def test_smoke_records_a_failure_with_the_adapter(env):
+    add_adapter(env)
+    env.vllm = FakeGenerator("vllm", ignore_adapter=True)
+    assert evaluate(env, "--smoke", "--yes") == 1
+    record = json.loads((env.eval / "smoke.json").read_text())
+    assert record["passed"] is False and len(record["adapter_sha256"]) == 64
+
+
+def test_declined_smoke_records_nothing(env, monkeypatch):
+    monkeypatch.setattr("builtins.input", lambda question: "n")
+    assert evaluate(env, "--smoke") == 0
+    assert not (env.eval / "smoke.json").exists()

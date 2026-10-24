@@ -46,6 +46,10 @@ class EvalPaths:
         return self.root / "report.md"
 
     @property
+    def smoke(self) -> Path:
+        return self.root / "smoke.json"
+
+    @property
     def lock(self) -> Path:
         return self.root / ".lock"
 
