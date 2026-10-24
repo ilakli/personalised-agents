@@ -1,0 +1,89 @@
+# personalised-agents — Decomposition
+
+Which module owns what, which way imports go, and where new code belongs.
+If what you need is listed under "Use this", use it — do not write a
+second one.
+
+## Module map
+
+**Shared — `personalised_agents/`**
+
+| Module | Owns |
+|---|---|
+| `config.py` | `config.yaml` → one frozen dataclass per stage; `require_env` for secrets |
+| `cli.py` | the `personalised-agents` dispatcher; each stage registers `add_parser` |
+| `claude_batch.py` | the only Anthropic seam: `AnthropicBatchClient` (`submit` / `wait` / `run`), `NO_THINKING` |
+| `together_client.py` | the only Together seam: `TogetherFineTuneClient` |
+
+**Stages**
+
+| Package | Owns |
+|---|---|
+| `extract/` | browser databases → records → sessions → `data/history.jsonl` (chromium, firefox, safari, takeout, discovery, dbcopy, timestamps, sessions, records, pipeline, cli) |
+| `enrich/` | privacy filter (`filtering`), domain gate (`gate`), `fetch`, `summarise`, `scoring`, `clusters`, `profile`, `trends`, `trails`; the intent layer (`intent`, `intent_prompts`, `intent_validate`, `intent_run`); `cli` |
+| `curate/` | `store.py`: review decisions (append-only, effective = last per item); `cli.py` launches the web app |
+| `synthesize/` | `inputs` (corpus bundle, held-out split), `prompts`, `candidates`, `validate`, `generic`, `cli` |
+| `export/` | `exporter` (decisions → dataset + preferences), `cli` (`select_from_files`) |
+| `train/` | `dataset` (row checks, split, estimate), `runs` (`models.json`, run identity, `TrainLock`), `flow` (phase machine), `cli` |
+| `evaluate/` | `store`, `sources`, `evalset`, `batches`, `arms`, `vllm_side`, `modal_app`, `backends`, `runner`, `judge`, `report`, `costs`, `planning`, `cli` |
+| `pipeline/` | `snapshot` (facts read from `data/`), `steps` (state rules), `actions` (the command allowlist), `status` (phases, Next, JSON/text), `cli` |
+
+**Web app — `web/` (TypeScript)**
+
+| File | Owns |
+|---|---|
+| `server/app.ts` | routes |
+| `server/security.ts` | Host and token guards |
+| `server/queue.ts`, `server/store.ts` | review queues and decisions |
+| `server/pipeline.ts` | runs `status --json` (command runner injectable) |
+| `server/keys.ts` | which API keys are set — never their values |
+| `server/index.ts` | entry point (127.0.0.1) |
+| `src/App.tsx` | tabs; `src/<Name>Mode.tsx` one per tab; `src/useReview.ts` review state; `src/api.ts` fetch with the token; `src/keys.ts` keyboard guard |
+
+## Import direction
+
+- A stage imports `config`, the seams, and earlier stages' readers (for
+  example `evaluate` imports `synthesize.inputs` and `train.runs`) — never
+  a later stage's internals.
+- `pipeline/` may import any stage's readers and estimators, read-only;
+  no stage imports `pipeline/`.
+- Only `evaluate/backends.py` imports `evaluate/modal_app.py`; `modal`,
+  `vllm`, `openai`, `anthropic` and `together` are imported only inside the
+  seams.
+- The web app never imports Python or reads pipeline files: it calls
+  `status --json` and (from plan 7b) commands from its action table.
+
+## Use this, don't rebuild it
+
+| Need | Use |
+|---|---|
+| Call Claude | `claude_batch.AnthropicBatchClient`, with `"thinking": NO_THINKING` in every request |
+| Survive an interrupted Claude batch | `evaluate/batches`: `run_batch`, `pending_meta`, `clear_batch` |
+| Append-only records that survive a torn line | `evaluate/store`: `append_records`, `read_records`; `EvalPaths` for eval files |
+| Atomic JSON state | `evaluate/store`: `save_state`, `load_state` |
+| Review decisions | `curate/store` (Python) and `web/server/store.ts` (TypeScript) |
+| One process at a time | `train.runs.TrainLock(path, process=...)` |
+| A stable id for a payload | `curate.store.item_id` / `canonical_json` (render floats with `repr`) |
+| Corpus and the held-out split | `synthesize.inputs.load_bundle`, `is_holdout` |
+| Eval inputs, eval plan | `evaluate.sources.load_inputs`, `evaluate.planning.plan_run` |
+| Strict JSON from a model | `evaluate.evalset.parse_json_reply` |
+| Costs | each stage's estimator: `train.dataset.estimate_cost`, `evaluate.costs` |
+| Pipeline state | `pipeline/status` (`build_status`) — never re-derive stage state elsewhere |
+| Keyboard shortcuts in the app | `web/src/keys.ts` `guardedKey` |
+
+## Where new code goes
+
+- **A new stage:** `personalised_agents/<stage>/` with `cli.py`
+  (`add_parser` / `run`, a factory per seam) and pure modules beside it;
+  register it in `cli.py`; add its steps to `pipeline/steps.py` and its
+  commands to `pipeline/actions.py`; document it in `docs/design.md` and
+  the README.
+- **A new provider:** one seam module (like `together_client.py`) or a
+  class in an existing seam, constructed only through a CLI factory and
+  faked in tests; add it to README's "What leaves your machine".
+- **A new review tab:** a queue in `web/server/queue.ts`, a route in
+  `app.ts`, verdict rules in `REVIEW_VERDICTS`, a `<Name>Mode.tsx`, and the
+  Python reader of those decisions.
+- **A new pipeline step:** a function in `pipeline/steps.py` that reads
+  `Snapshot` facts, wired into `pipeline/status.py`; test it with preset
+  facts.

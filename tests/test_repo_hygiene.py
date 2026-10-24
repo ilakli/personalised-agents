@@ -47,3 +47,19 @@ def test_readme_documents_the_evaluate_step():
     assert "modal token new" in readme
     assert "OPENAI_API_KEY" in readme
     assert "**Modal**" in readme and "**OpenAI**" in readme
+
+
+def test_agent_docs_exist_and_point_to_each_other():
+    claude = (REPO / "CLAUDE.md").read_text()
+    assert claude == (REPO / "AGENTS.md").read_text()
+    for needle in ("docs/design.md", "docs/decomposition.md", "uv run pytest -q", "npm test", "data/"):
+        assert needle in claude
+    design = (REPO / "docs" / "design.md").read_text()
+    for phase in ("Curate data", "Prepare evals", "Train", "Compare"):
+        assert phase in design
+    for rule in ("What leaves your machine", "NO_THINKING", "--yes", "personalised-agents status"):
+        assert rule in design
+    decomposition = (REPO / "docs" / "decomposition.md").read_text()
+    for reuse in ("claude_batch", "NO_THINKING", "evaluate/batches", "evaluate/store",
+                  "curate/store", "TrainLock", "pipeline/status", "guardedKey"):
+        assert reuse in decomposition
