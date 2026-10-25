@@ -15,7 +15,7 @@ def test_evaluate_defaults(tmp_path):
     assert (e.gpt_model, e.gpt_max_output_tokens, e.gpt_workers) == ("gpt-6.1-sol", 25000, 8)
     assert e.hf_repo == "Qwen/Qwen3.5-4B"
     assert e.hf_revision == "851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a"
-    assert (e.modal_gpu, e.chunk_size, e.max_tokens) == ("L4", 50, 1024)
+    assert (e.modal_gpu, e.chunk_size, e.max_tokens) == ("L4", 50, 2048)
     assert (e.temperature, e.top_p, e.top_k, e.min_p, e.presence_penalty) == (0.7, 0.8, 20, 0.0, 1.5)
     assert (e.claude_price_in_per_m, e.claude_price_out_per_m) == (2.0, 10.0)
     assert (e.gpt_price_in_per_m, e.gpt_price_out_per_m) == (2.0, 10.0)

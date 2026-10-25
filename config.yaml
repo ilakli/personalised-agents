@@ -102,7 +102,9 @@ evaluate:
   hf_revision: "851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a"
   modal_gpu: L4
   chunk_size: 50
-  max_tokens: 1024
+  # Answer length cap for the Qwen arms. At 1024, 32% of base answers were
+  # cut off mid-sentence (GPT has its own cap, gpt_max_output_tokens).
+  max_tokens: 2048
   # Qwen3.5 non-thinking sampling (model card).
   temperature: 0.7
   top_p: 0.8

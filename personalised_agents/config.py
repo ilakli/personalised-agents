@@ -101,7 +101,7 @@ class EvaluateConfig:
     hf_revision: str = "851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a"
     modal_gpu: str = "L4"
     chunk_size: int = 50
-    max_tokens: int = 1024
+    max_tokens: int = 2048
     temperature: float = 0.7
     top_p: float = 0.8
     top_k: int = 20
