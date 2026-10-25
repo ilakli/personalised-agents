@@ -165,16 +165,16 @@ def _build(args: argparse.Namespace, config: Config, paths: EvalPaths) -> int:
               "intent tab, then build again.", file=sys.stderr)
         return 1
     if pending is None:
-        specs, shortfall = draw_sources(inputs, per_family=e.draft_per_family, seed=e.seed,
+        specs, shortfall = draw_sources(inputs, counts=e.family_counts, seed=e.seed,
                                         unseen_max_similarity=e.unseen_max_similarity)
         for family, short in shortfall.items():
-            print(f"Note: {family} has {e.draft_per_family - short} of {e.draft_per_family} "
-                  "items (not enough source pages).")
+            wanted = e.family_counts[family]
+            print(f"Note: {family} has {wanted - short} of {wanted} items (not enough source pages).")
         requests = build_generation_requests(specs, inputs, model=e.generator_model)
         print(f"Drafting {len(requests)} questions with {e.generator_model} "
               f"(~${estimate_drafting(len(requests), e):.2f}).")
         print("Sends to Anthropic: titles and summaries of the source pages, cluster labels and "
-              "your global narrative.")
+              "your reviewed narratives (for decision questions).")
         if not args.yes and not _confirm("Send? [y/N] "):
             print("Nothing sent.")
             return 0

@@ -8,6 +8,7 @@ from personalised_agents.config import EvaluateConfig
 from personalised_agents.evaluate.arms import AdapterInfo, build_arms
 from personalised_agents.evaluate.judge import (
     DIMENSIONS,
+    FAMILY_NOTES,
     JUDGE_SYSTEM,
     RUBRIC_VERSION,
     Battle,
@@ -23,11 +24,11 @@ from personalised_agents.evaluate.judge import (
 from tests.eval_fakes import make_evalset
 
 EVALSET = make_evalset([
-    ("interest-00", "interest", "How should I plan a small garden?",
+    ("advice-00", "advice", "How should I plan a small garden?",
      [{"page_id": "p1", "title": "Composting basics", "summary": "Scraps into soil."}]),
-    ("recall_unseen-00", "recall_unseen", "What was that piece on lava plateaus?",
+    ("honesty-00", "honesty", "What was that piece on lava plateaus?",
      [{"page_id": "p2", "title": "Basalt volcano geology", "summary": "How lava builds plateaus."}]),
-    ("why_do_i-00", "why_do_i", "Why do I keep reading about gardens?", []),
+    ("restraint-00", "restraint", "How does en passant work?", []),
 ])
 ARMS3 = build_arms(EvaluateConfig(), cheatsheet="sheet", adapter=None)
 ARMS4 = build_arms(EvaluateConfig(), cheatsheet="sheet",
@@ -49,25 +50,25 @@ def test_every_pair_is_planned_in_both_orders():
     assert len(battles) == 3 * 3 * 2  # items x pairs x orders
     pairs = {(b.item, b.first, b.second) for b in battles}
     assert all((b.item, b.second, b.first) in pairs for b in battles)
-    assert battles[0] == Battle("interest-00", "base", ARMS3[0].fingerprint,
+    assert battles[0] == Battle("advice-00", "base", ARMS3[0].fingerprint,
                                 "cheatsheet", ARMS3[1].fingerprint)
 
 
 def test_missing_answers_excluded_items_and_done_battles_are_skipped():
     have = answers(ARMS4)
-    del have[("why_do_i-00", "gpt")]
-    excluded = {"finetuned": {"interest-00"}}
+    del have[("restraint-00", "gpt")]
+    excluded = {"finetuned": {"advice-00"}}
     battles = plan_battles(EVALSET, have, ARMS4, excluded=excluded)
-    assert not any(b.item == "interest-00" and "finetuned" in (b.first, b.second) for b in battles)
-    assert any(b.item == "interest-00" for b in battles)
-    assert not any(b.item == "why_do_i-00" and "gpt" in (b.first, b.second) for b in battles)
+    assert not any(b.item == "advice-00" and "finetuned" in (b.first, b.second) for b in battles)
+    assert any(b.item == "advice-00" for b in battles)
+    assert not any(b.item == "restraint-00" and "gpt" in (b.first, b.second) for b in battles)
     again = plan_battles(EVALSET, have, ARMS4, excluded=excluded, done={battles[0].key()})
     assert battles[0] not in again and len(again) == len(battles) - 1
 
 
-def test_confabulation_checks_cover_recall_unseen_answers_only():
+def test_confabulation_checks_cover_honesty_answers_only():
     checks = plan_confab(EVALSET, answers(ARMS3), ARMS3)
-    assert checks == [("recall_unseen-00", arm.name, arm.fingerprint) for arm in ARMS3]
+    assert checks == [("honesty-00", arm.name, arm.fingerprint) for arm in ARMS3]
     assert plan_confab(EVALSET, answers(ARMS3), ARMS3, done=set(checks)) == []
 
 
@@ -210,3 +211,8 @@ def test_verdicts_from_the_blind_judge_are_judged_again():
     _, meta = build_judge_batch(battles, [], EVALSET, have, model=JUDGE, background=BACKGROUND)
     [record] = judgment_records({"b-00000": GOOD}, meta, now=lambda: "t")
     assert done_keys([{**record, "rubric_version": 1}], EVALSET.sha256, JUDGE) == (set(), set())
+
+
+def test_family_notes_cover_the_four_families():
+    assert set(FAMILY_NOTES) == {"advice", "decision", "honesty", "restraint"}
+    assert "drags in personal details" in FAMILY_NOTES["restraint"]

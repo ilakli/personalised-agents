@@ -100,62 +100,54 @@ def three_cluster_inputs():
     )
 
 
+COUNTS = {"advice": 3, "decision": 3, "honesty": 3, "restraint": 3}
+
+
 def test_draw_is_deterministic_for_a_seed():
     inputs = three_cluster_inputs()
-    first = draw_sources(inputs, per_family=4, seed=7, unseen_max_similarity=0.35)
-    again = draw_sources(inputs, per_family=4, seed=7, unseen_max_similarity=0.35)
-    other = draw_sources(inputs, per_family=4, seed=8, unseen_max_similarity=0.35)
+    first = draw_sources(inputs, counts=COUNTS, seed=7, unseen_max_similarity=0.35)
+    again = draw_sources(inputs, counts=COUNTS, seed=7, unseen_max_similarity=0.35)
+    other = draw_sources(inputs, counts=COUNTS, seed=8, unseen_max_similarity=0.35)
     assert first == again
     assert first[0] != other[0]
 
 
-def test_every_family_is_drawn_with_the_right_side_of_the_split():
+def test_every_family_is_drawn_from_the_right_sources():
     inputs = three_cluster_inputs()
-    specs, shortfall = draw_sources(inputs, per_family=3, seed=7, unseen_max_similarity=0.35)
+    specs, shortfall = draw_sources(inputs, counts=COUNTS, seed=7, unseen_max_similarity=0.35)
     assert shortfall == {}
-    assert Counter(s.family for s in specs) == {family: 3 for family in FAMILIES}
-    train_ids = {p.page_id for p in inputs.train_pages}
+    assert Counter(s.family for s in specs) == COUNTS
     held_ids = {p.page_id for p in inputs.heldout_pages}
+    distinct_ids = {p.page_id for p in distinct_unseen(inputs, 0.35)}
     for spec in specs:
-        if spec.family == "recall_seen":
-            assert set(spec.page_ids) <= train_ids
-        elif spec.family != "why_do_i":
-            assert set(spec.page_ids) <= held_ids
+        if spec.family == "restraint":
+            assert spec.page_ids == () and len(spec.clusters) == 1
+        else:
+            assert spec.page_ids and set(spec.page_ids) <= held_ids
+        if spec.family == "honesty":
+            assert set(spec.page_ids) <= distinct_ids
     assert len({s.id for s in specs}) == len(specs)
 
 
-def test_interest_questions_spread_across_clusters():
+def test_advice_and_decision_take_two_pages_of_one_cluster_round_robin():
     inputs = three_cluster_inputs()
-    specs, _ = draw_sources(inputs, per_family=3, seed=7, unseen_max_similarity=0.35)
-    interest = [s for s in specs if s.family == "interest"]
-    assert {s.clusters[0] for s in interest} == {0, 1, 2}
-
-
-def test_composition_pairs_two_different_active_clusters():
-    inputs = three_cluster_inputs()
-    specs, _ = draw_sources(inputs, per_family=5, seed=7, unseen_max_similarity=0.35)
-    for spec in (s for s in specs if s.family == "composition"):
-        assert len(spec.page_ids) == 2
-        assert len(set(spec.clusters)) == 2
-        assert [inputs.page_cluster[pid] for pid in spec.page_ids] == list(spec.clusters)
+    specs, _ = draw_sources(inputs, counts=COUNTS, seed=7, unseen_max_similarity=0.35)
+    for family in ("advice", "decision"):
+        chosen = [s for s in specs if s.family == family]
+        assert {s.clusters[0] for s in chosen} == {0, 1, 2}
+        for spec in chosen:
+            assert len(spec.page_ids) == 2
+            assert {inputs.page_cluster[pid] for pid in spec.page_ids} == {spec.clusters[0]}
 
 
 def test_shortfall_is_reported_when_sources_run_out():
     inputs = three_cluster_inputs()
-    specs, shortfall = draw_sources(inputs, per_family=20, seed=7, unseen_max_similarity=0.35)
-    assert shortfall["interest"] == 20 - 12
-    assert shortfall["recall_seen"] == 20 - 12
-    assert "curation" not in shortfall
-
-
-def test_without_a_global_narrative_composition_and_why_do_i_are_short():
-    inputs = replace(three_cluster_inputs(), global_narrative=None)
-    specs, shortfall = draw_sources(inputs, per_family=3, seed=7, unseen_max_similarity=0.35)
-    assert shortfall["composition"] == 3
-    assert shortfall["why_do_i"] == 3
-    assert not any(s.family in ("composition", "why_do_i") for s in specs)
+    distinct = len(distinct_unseen(inputs, 0.35))
+    specs, shortfall = draw_sources(inputs, counts={**COUNTS, "honesty": 20},
+                                    seed=7, unseen_max_similarity=0.35)
+    assert shortfall == {"honesty": 20 - distinct}
 
 
 def test_source_spec_round_trips_through_a_dict():
-    spec = SourceSpec("interest-00", "interest", ("abc",), (2,))
+    spec = SourceSpec("advice-00", "advice", ("abc",), (2,))
     assert SourceSpec.from_dict(spec.to_dict()) == spec

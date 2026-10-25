@@ -34,7 +34,10 @@ def write_config(env, corpus, decisions, holdout="0.5"):
         f"  models_dir: {quoted(env.tmp / 'models')}\n"
         "evaluate:\n"
         f"  eval_dir: {quoted(env.eval)}\n"
-        "  draft_per_family: 2\n"
+        "  draft_advice: 2\n"
+        "  draft_decision: 2\n"
+        "  draft_honesty: 2\n"
+        "  draft_restraint: 2\n"
         "  min_per_family: 1\n"
         "  batch_poll_seconds: 0\n"
         "  chunk_size: 4\n",
@@ -117,9 +120,9 @@ def test_build_writes_the_draft_and_manifest(env, monkeypatch, capsys):
     monkeypatch.setattr("builtins.input", lambda prompt: "y")
     assert evaluate(env, "--build") == 0
     draft = (env.eval / "draft.yaml").read_text(encoding="utf-8")
-    assert "Question for interest-00?" in draft
+    assert "Question for advice-00?" in draft
     manifest = json.loads((env.eval / "draft.manifest.json").read_text())
-    assert len(manifest["items"]) == 12
+    assert len(manifest["items"]) == 8
     assert len(env.batch.submitted) == 1
     assert load_state(env.eval / "state.json").get("batches", {}) == {}
     out = capsys.readouterr().out
@@ -178,17 +181,17 @@ def test_missing_anthropic_key_fails_before_anything(env, monkeypatch, capsys):
 def test_freeze_after_build(env, capsys):
     build_and_freeze(env)
     frozen = json.loads((env.eval / "evalset.json").read_text())
-    assert len(frozen["items"]) == 12
-    assert "Frozen 12 items" in capsys.readouterr().out
+    assert len(frozen["items"]) == 8
+    assert "Frozen 8 items (advice 2, decision 2, honesty 2, restraint 2)" in capsys.readouterr().out
 
 
 def test_freeze_lists_problems(env, capsys):
     assert evaluate(env, "--build", "--yes") == 0
     draft = env.eval / "draft.yaml"
     text = draft.read_text(encoding="utf-8")
-    draft.write_text(text.replace("- id: interest-00", "- id: interest-99", 1), encoding="utf-8")
+    draft.write_text(text.replace("- id: advice-00", "- id: advice-99", 1), encoding="utf-8")
     assert evaluate(env, "--freeze") == 1
-    assert "interest-99: id is not in the draft manifest" in capsys.readouterr().err
+    assert "advice-99: id is not in the draft manifest" in capsys.readouterr().err
     assert not (env.eval / "evalset.json").exists()
 
 
@@ -244,10 +247,10 @@ def test_a_full_baseline_run_then_nothing_new(env, capsys):
     assert "Skipping the gpt arm: OPENAI_API_KEY is not set." in out
     assert "Skipping the finetuned arm: no trained model yet" in out
     assert answered_arms(env) == {"base", "cheatsheet"}
-    assert len(read_records(env.eval / "answers.jsonl")) == 24
+    assert len(read_records(env.eval / "answers.jsonl")) == 16
     assert env.vllm.entered == 1 and env.vllm.exited == 1
     judgments = read_records(env.eval / "judgments.jsonl")
-    assert sum(r["kind"] == "battle" for r in judgments) == 24
+    assert sum(r["kind"] == "battle" for r in judgments) == 16
     assert sum(r["kind"] == "confabulation" for r in judgments) == 4
     report = (env.eval / "report.md").read_text(encoding="utf-8")
     assert "## Leaderboard" in report and "Pre-training check: WARNING" in report
@@ -272,7 +275,7 @@ def test_an_interrupted_judge_batch_is_collected_next_run(env):
     assert evaluate(env, "--yes") == 0
     assert len(env.vllm.calls) == calls  # nothing regenerated
     assert len(env.batch.submitted) == 2  # the judge batch was collected, not resent
-    assert sum(r["kind"] == "battle" for r in read_records(env.eval / "judgments.jsonl")) == 24
+    assert sum(r["kind"] == "battle" for r in read_records(env.eval / "judgments.jsonl")) == 16
 
 
 def test_the_finetuned_arm_and_the_contamination_guard(env, capsys):
@@ -286,7 +289,7 @@ def test_the_finetuned_arm_and_the_contamination_guard(env, capsys):
     assert kind == "vllm" and adapter.run_id == "run-1"
     assert answered_arms(env) == {"base", "finetuned", "cheatsheet"}
     battles = [r for r in read_records(env.eval / "judgments.jsonl") if r["kind"] == "battle"]
-    assert not any(r["item"] == "interest-00" and "finetuned" in (r["first"]["arm"], r["second"]["arm"])
+    assert not any(r["item"] == "advice-00" and "finetuned" in (r["first"]["arm"], r["second"]["arm"])
                    for r in battles)
     assert any("finetuned" in (r["first"]["arm"], r["second"]["arm"]) for r in battles)
 
@@ -372,7 +375,7 @@ def test_collecting_an_interrupted_judge_batch_does_not_ask_to_pay_again(env, mo
     assert evaluate(env) == 0
     assert "already paid for" in capsys.readouterr().out
     assert len(env.batch.submitted) == 2
-    assert sum(r["kind"] == "battle" for r in read_records(env.eval / "judgments.jsonl")) == 24
+    assert sum(r["kind"] == "battle" for r in read_records(env.eval / "judgments.jsonl")) == 16
 
 
 def test_smoke_asks_before_sending(env, monkeypatch, capsys):
@@ -398,9 +401,9 @@ def test_plan_run_counts_what_a_run_would_do(env):
     evalset = load_evalset(paths.evalset)
     run = plan_run(config, paths, evalset, gpt_available=False)
     assert set(run.plan) == {"base", "cheatsheet"}
-    assert (run.vllm_count, run.gpt_count) == (24, 0)
+    assert (run.vllm_count, run.gpt_count) == (16, 0)
     assert run.ctx.skipped["gpt"] == "OPENAI_API_KEY is not set"
-    assert (len(run.battles), len(run.checks)) == (24, 4)
+    assert (len(run.battles), len(run.checks)) == (16, 4)
     assert run.has_work and run.estimate.total > 0
     cheatsheet = next(arm for arm in run.ctx.arms if arm.name == "cheatsheet")
     assert run.ctx.background and run.ctx.background in cheatsheet.system

@@ -9,7 +9,8 @@ REPO = Path(__file__).resolve().parents[1]
 def test_evaluate_defaults(tmp_path):
     e = load_config(tmp_path / "nope.yaml").evaluate
     assert e.eval_dir == "data/eval"
-    assert (e.seed, e.draft_per_family, e.min_per_family) == (7, 30, 10)
+    assert (e.seed, e.min_per_family) == (7, 10)
+    assert e.family_counts == {"advice": 40, "decision": 40, "honesty": 20, "restraint": 20}
     assert (e.unseen_max_similarity, e.contamination_threshold) == (0.35, 0.8)
     assert (e.generator_model, e.judge_model) == ("claude-sonnet-5", "claude-sonnet-5")
     assert (e.gpt_model, e.gpt_max_output_tokens, e.gpt_workers) == ("gpt-6.1-sol", 25000, 8)

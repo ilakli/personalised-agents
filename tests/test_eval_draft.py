@@ -20,6 +20,7 @@ INPUTS = make_inputs(
     train_pages=(TRAIN,), heldout_pages=(HELD,),
     page_cluster={HELD.page_id: 0, TRAIN.page_id: 1},
     cluster_labels={0: "Gardening", 1: "Cycling"}, active_clusters=(0, 1),
+    cluster_narratives={0: "Grows tomatoes."},
     global_narrative="Settling into a first garden while commuting by bike.",
 )
 
@@ -33,41 +34,39 @@ def content(request):
 
 
 def test_one_request_per_spec_with_its_id_and_model():
-    specs = [spec("interest", [HELD.page_id]), spec("recall_seen", [TRAIN.page_id], (1,))]
+    specs = [spec("advice", [HELD.page_id]), spec("honesty", [HELD.page_id])]
     requests = build_generation_requests(specs, INPUTS, model="claude-sonnet-5")
-    assert [r["custom_id"] for r in requests] == ["interest-00", "recall_seen-00"]
+    assert [r["custom_id"] for r in requests] == ["advice-00", "honesty-00"]
     assert all(r["params"]["model"] == "claude-sonnet-5" for r in requests)
     assert all(r["params"]["max_tokens"] == 1024 for r in requests)
 
 
-def test_only_narrative_families_see_the_global_narrative():
-    narrative = INPUTS.global_narrative
-    for family, pages in (("interest", [HELD.page_id]), ("curation", [HELD.page_id]),
-                          ("recall_seen", [TRAIN.page_id]), ("recall_unseen", [HELD.page_id])):
-        assert narrative not in content(build_generation_requests([spec(family, pages)], INPUTS, model="m")[0])
-    for family, pages, clusters in (("composition", [HELD.page_id, TRAIN.page_id], (0, 1)),
-                                    ("why_do_i", [], (0,))):
-        text = content(build_generation_requests([spec(family, pages, clusters)], INPUTS, model="m")[0])
-        assert narrative in text
+def test_only_decision_questions_see_the_notes():
+    for family, pages in (("advice", [HELD.page_id]), ("honesty", [HELD.page_id]), ("restraint", [])):
+        text = content(build_generation_requests([spec(family, pages)], INPUTS, model="m")[0])
+        assert INPUTS.global_narrative not in text and "Grows tomatoes." not in text
+    text = content(build_generation_requests([spec("decision", [HELD.page_id])], INPUTS, model="m")[0])
+    assert INPUTS.global_narrative in text and "Grows tomatoes." in text
+    assert "trade-offs" in text
 
 
 def test_prompts_carry_pages_labels_and_the_privacy_rule():
-    text = content(build_generation_requests([spec("interest", [HELD.page_id])], INPUTS, model="m")[0])
+    text = content(build_generation_requests([spec("advice", [HELD.page_id])], INPUTS, model="m")[0])
     assert "Composting basics" in text and "Turning kitchen scraps" in text
     assert "Gardening" in text
     assert "names of people" in text
     assert '{"prompt":' in text
 
 
-def test_composition_names_both_clusters():
-    text = content(build_generation_requests(
-        [spec("composition", [HELD.page_id, TRAIN.page_id], (0, 1))], INPUTS, model="m")[0])
-    assert "Gardening" in text and "Cycling" in text
+def test_restraint_carries_only_its_label():
+    text = content(build_generation_requests([spec("restraint", [])], INPUTS, model="m")[0])
+    assert "Gardening" in text and "does not depend on who is asking" in text
+    assert "Pages:" not in text
 
 
-def test_why_do_i_forbids_the_training_self_questions():
-    text = content(build_generation_requests([spec("why_do_i", [], (0,))], INPUTS, model="m")[0])
-    assert "why do I keep reading about Gardening?" in text
+def test_honesty_asks_for_something_only_a_live_record_knows():
+    text = content(build_generation_requests([spec("honesty", [HELD.page_id])], INPUTS, model="m")[0])
+    assert "only a live record" in text and "Composting basics" in text
 
 
 @pytest.mark.parametrize("reply, expected", [

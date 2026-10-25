@@ -87,7 +87,10 @@ class TrainConfig:
 class EvaluateConfig:
     eval_dir: str = "data/eval"
     seed: int = 7
-    draft_per_family: int = 30
+    draft_advice: int = 40
+    draft_decision: int = 40
+    draft_honesty: int = 20
+    draft_restraint: int = 20
     min_per_family: int = 10
     unseen_max_similarity: float = 0.35
     contamination_threshold: float = 0.8
@@ -112,6 +115,12 @@ class EvaluateConfig:
     gpt_price_in_per_m: float = 2.00
     gpt_price_out_per_m: float = 10.00
     modal_gpu_per_hour: float = 0.80
+
+    @property
+    def family_counts(self) -> dict[str, int]:
+        """How many questions each eval family drafts, in family order."""
+        return {"advice": self.draft_advice, "decision": self.draft_decision,
+                "honesty": self.draft_honesty, "restraint": self.draft_restraint}
 
 
 @dataclass(frozen=True)

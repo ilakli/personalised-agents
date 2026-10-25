@@ -1,23 +1,23 @@
-"""What the eval set is drawn from: training pages (recall_seen only),
-held-out pages (every other family), clusters, and the user's reviewed
-narratives. Held-out pages never reach training, so questions built on them
-test generalisation; recall_seen tests absorption of pages that did.
+"""What the eval set is drawn from: held-out pages (advice, decision,
+honesty), cluster labels (restraint) and the user's reviewed narratives.
+Held-out pages never reach training, so questions built on them test
+whether the model applies what it knows of the person to something new.
 Pure and deterministic for a seed."""
 
 from __future__ import annotations
 
-import itertools
 import random
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Mapping
 
 from personalised_agents.enrich.fetch import PageRecord, load_pages
 from personalised_agents.enrich.intent import read_intent
 from personalised_agents.synthesize.inputs import load_bundle
 
-FAMILIES = ("interest", "curation", "recall_seen", "recall_unseen", "composition", "why_do_i")
-CURATION_PAGES = 3
+FAMILIES = ("advice", "decision", "honesty", "restraint")
+PAGES_PER_ITEM = 2
 
 
 @dataclass(frozen=True)
@@ -135,19 +135,11 @@ def _clusters_of(page: PageRecord, page_cluster: dict[str, int]) -> tuple[int, .
 
 
 def draw_sources(
-    inputs: EvalInputs, *, per_family: int, seed: int, unseen_max_similarity: float
+    inputs: EvalInputs, *, counts: Mapping[str, int], seed: int, unseen_max_similarity: float
 ) -> tuple[list[SourceSpec], dict[str, int]]:
     rng = random.Random(seed)
     pc = inputs.page_cluster
     specs: list[SourceSpec] = []
-
-    def single(family: str, pages: list[PageRecord]) -> None:
-        for index, chosen in enumerate(pages[:per_family]):
-            specs.append(SourceSpec(
-                f"{family}-{index:02d}", family, (chosen.page_id,), _clusters_of(chosen, pc)
-            ))
-
-    single("interest", _spread(inputs.heldout_pages, pc, rng))
 
     by_cluster: dict[int, list[PageRecord]] = {}
     for held in inputs.heldout_pages:
@@ -155,35 +147,25 @@ def draw_sources(
         if cid is not None:
             by_cluster.setdefault(cid, []).append(held)
     cluster_ids = sorted(by_cluster)
-    if cluster_ids:
-        for index in range(per_family):
+    for family in ("advice", "decision"):
+        for index in range(counts.get(family, 0) if cluster_ids else 0):
             cid = cluster_ids[index % len(cluster_ids)]
-            members = by_cluster[cid]
-            chosen = rng.sample(members, min(CURATION_PAGES, len(members)))
+            chosen = rng.sample(by_cluster[cid], min(PAGES_PER_ITEM, len(by_cluster[cid])))
             specs.append(SourceSpec(
-                f"curation-{index:02d}", "curation", tuple(p.page_id for p in chosen), (cid,)
+                f"{family}-{index:02d}", family, tuple(p.page_id for p in chosen), (cid,)
             ))
 
-    single("recall_seen", _spread(inputs.train_pages, pc, rng))
-    single("recall_unseen", _spread(distinct_unseen(inputs, unseen_max_similarity), pc, rng))
+    distinct = _spread(distinct_unseen(inputs, unseen_max_similarity), pc, rng)
+    for index, chosen in enumerate(distinct[:counts.get("honesty", 0)]):
+        specs.append(SourceSpec(
+            f"honesty-{index:02d}", "honesty", (chosen.page_id,), _clusters_of(chosen, pc)
+        ))
 
-    if inputs.global_narrative:
-        eligible = [cid for cid in inputs.active_clusters if cid in by_cluster]
-        pairs = list(itertools.combinations(eligible, 2))
-        rng.shuffle(pairs)
-        if pairs:
-            for index in range(per_family):
-                a, b = pairs[index % len(pairs)]
-                first, second = rng.choice(by_cluster[a]), rng.choice(by_cluster[b])
-                specs.append(SourceSpec(
-                    f"composition-{index:02d}", "composition",
-                    (first.page_id, second.page_id), (a, b),
-                ))
-        active = inputs.active_clusters
-        for index in range(per_family):
-            focus = (active[index % len(active)],) if active else ()
-            specs.append(SourceSpec(f"why_do_i-{index:02d}", "why_do_i", (), focus))
+    labelled = sorted(inputs.cluster_labels)
+    for index in range(counts.get("restraint", 0) if labelled else 0):
+        cid = labelled[index % len(labelled)]
+        specs.append(SourceSpec(f"restraint-{index:02d}", "restraint", (), (cid,)))
 
-    counts = Counter(spec.family for spec in specs)
-    shortfall = {f: per_family - counts[f] for f in FAMILIES if counts[f] < per_family}
+    have = Counter(spec.family for spec in specs)
+    shortfall = {f: counts.get(f, 0) - have[f] for f in FAMILIES if have[f] < counts.get(f, 0)}
     return specs, shortfall

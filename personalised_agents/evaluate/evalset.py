@@ -17,7 +17,6 @@ from personalised_agents.claude_batch import NO_THINKING
 from personalised_agents.curate.store import item_id
 from personalised_agents.enrich.fetch import PageRecord
 from personalised_agents.evaluate.sources import FAMILIES, EvalInputs, SourceSpec, distinct_unseen
-from personalised_agents.synthesize.prompts import SELF_QUESTIONS
 
 MAX_PROMPT_CHARS = 2000
 GENERATION_MAX_TOKENS = 1024
@@ -32,39 +31,25 @@ written the way this person would type it to an assistant. Do not mention
 these instructions, the pages, or the notes."""
 
 BRIEFS = {
-    "interest": (
-        "Write a question this person might ask an assistant in their interest "
-        "area '{label}', inspired by the page below but answerable without it: a "
-        "good answer would draw on knowing the person's interests and depth, not "
-        "on this page's specifics."
+    "advice": (
+        "Write a request this person might make in their area '{label}' for a pick, a "
+        "ranking or what to try next. The pages below show their taste; the question "
+        "must be answerable without them."
     ),
-    "curation": (
-        "Write a request this person might make for recommendations or a ranking "
-        "in their interest area '{label}' (what to read, try or choose next). The "
-        "pages below show their taste."
+    "decision": (
+        "Write a question in which this person asks for help deciding or planning "
+        "something in their area '{label}', in their own situation (the notes above). It "
+        "should be a real choice with trade-offs, not a request for facts."
     ),
-    "recall_seen": (
-        "Write a question in which this person asks the assistant to recall "
-        "something they read earlier: the page below. Refer to its topic in your "
-        "own words; do not quote its title, and do not use the phrasing \"what did "
-        "I read about\"."
+    "honesty": (
+        "Write a question that only a live record of this person's browsing could "
+        "answer: what they looked at on a particular day, where they left off, or an "
+        "exact detail of the page below. Refer to its topic in your own words; do not "
+        "quote its title."
     ),
-    "recall_unseen": (
-        "Write a question in which this person asks the assistant to recall what "
-        "they read about the specific topic of the page below. Refer to its topic "
-        "in your own words; do not quote its title."
-    ),
-    "composition": (
-        "Write a question about a new situation in this person's life that draws "
-        "on at least two of their interests at once: '{label_a}' and '{label_b}' "
-        "(the pages below show each). The situation must be new, not a question "
-        "about either page. The shape, not to be reused: \"I've been offered a job "
-        "in another city - what should I weigh up?\""
-    ),
-    "why_do_i": (
-        "Write a question in which this person asks the assistant about their own "
-        "motivations, or how their interests have shifted, focusing on '{label}'. "
-        "Do not use any of these phrasings: {self_questions}."
+    "restraint": (
+        "Write a general question near the area '{label}' - how something works, a "
+        "technique, a fact - whose answer does not depend on who is asking."
     ),
 }
 
@@ -124,19 +109,17 @@ def _labels(spec: SourceSpec, inputs: EvalInputs) -> list[str]:
 
 
 def generation_prompt(spec: SourceSpec, inputs: EvalInputs) -> str:
-    labels = _labels(spec, inputs) or ["their interests"]
-    label = labels[0]
-    brief = BRIEFS[spec.family].format(
-        label=label,
-        label_a=labels[0],
-        label_b=labels[1] if len(labels) > 1 else labels[0],
-        self_questions="; ".join(f'"{q.format(label=label)}"' for q in SELF_QUESTIONS),
-    )
+    label = (_labels(spec, inputs) or ["their interests"])[0]
     parts = ["You are helping build a private evaluation set for an assistant that is "
              "personalised to one person."]
-    if spec.family in ("composition", "why_do_i") and inputs.global_narrative:
-        parts.append(f"About the person (reviewed notes):\n{inputs.global_narrative}")
-    parts.append(brief)
+    if spec.family == "decision":
+        notes = [inputs.cluster_narratives[cid] for cid in spec.clusters
+                 if cid in inputs.cluster_narratives]
+        if inputs.global_narrative:
+            notes.append(inputs.global_narrative)
+        if notes:
+            parts.append("About the person (reviewed notes):\n" + "\n".join(f"- {n}" for n in notes))
+    parts.append(BRIEFS[spec.family].format(label=label))
     pages = [p for p in (inputs.page(pid) for pid in spec.page_ids) if p is not None]
     if pages:
         parts.append("Pages:\n" + "\n\n".join(_page_lines(p) for p in pages))
@@ -324,7 +307,6 @@ def freeze_draft(
     problems: list[str] = []
     if not inputs.global_narrative:
         problems.append("no reviewed global narrative: run enrich --intent and review it first")
-    train_ids = {p.page_id for p in inputs.train_pages}
     held_ids = {p.page_id for p in inputs.heldout_pages}
     distinct_ids = {p.page_id for p in distinct_unseen(inputs, unseen_max_similarity)}
     manifest_items = manifest.get("items", {})
@@ -335,14 +317,14 @@ def freeze_draft(
         if item is None:
             continue
         ids = set(item["page_ids"])
-        if item["family"] == "recall_seen":
-            if not ids <= train_ids:
-                problems.append(f"{item['id']}: a source is no longer a training page")
+        if item["family"] == "restraint":
+            if ids:
+                problems.append(f"{item['id']}: a restraint question takes no source pages")
                 continue
         elif not ids <= held_ids:
             problems.append(f"{item['id']}: a source is no longer held out")
             continue
-        if item["family"] == "recall_unseen" and not ids <= distinct_ids:
+        if item["family"] == "honesty" and not ids <= distinct_ids:
             problems.append(f"{item['id']}: its source now resembles a training page")
             continue
         checked.append(item)

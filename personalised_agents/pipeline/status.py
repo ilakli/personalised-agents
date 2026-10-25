@@ -10,7 +10,6 @@ from typing import Mapping
 
 from personalised_agents.config import Config
 from personalised_agents.evaluate.costs import estimate_drafting
-from personalised_agents.evaluate.sources import FAMILIES
 from personalised_agents.pipeline.actions import ACTIONS, KEY_ENV
 from personalised_agents.pipeline.snapshot import Snapshot
 from personalised_agents.pipeline.steps import (
@@ -126,7 +125,7 @@ def find_next(phases: list[tuple[str, str, list[Step]]], actions: Mapping[str, d
 def _cost(s: Snapshot, action_id: str) -> str | None:
     e = s.config.evaluate
     if action_id in ("evaluate-build", "evaluate-rebuild"):
-        return f"~${estimate_drafting(len(FAMILIES) * e.draft_per_family, e):.2f}"
+        return f"~${estimate_drafting(sum(e.family_counts.values()), e):.2f}"
     if action_id == "evaluate-run" and s.run_plan is not None:
         return f"~${s.run_plan.estimate.total:.2f}"
     if action_id == "train" and s.train_estimate is not None:

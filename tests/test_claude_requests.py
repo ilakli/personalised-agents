@@ -37,7 +37,7 @@ def every_request():
                                                 model="claude-sonnet-5")
     yield "synthesis", synth_prompts._request("interest-00000", "claude-sonnet-5", "content")
     inputs = make_inputs(heldout_pages=(PAGE,), cluster_labels={0: "Gardening"})
-    spec = SourceSpec("interest-00", "interest", (PAGE.page_id,), (0,))
+    spec = SourceSpec("advice-00", "advice", (PAGE.page_id,), (0,))
     yield "eval drafting", build_generation_requests([spec], inputs, model="claude-sonnet-5")[0]
     yield "eval judging", judge._request("b-00000", "claude-sonnet-5", "content")
 

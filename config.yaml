@@ -82,7 +82,12 @@ evaluate:
   eval_dir: data/eval
   seed: 7
   # Draft questions per family (you trim them), and the minimum to freeze.
-  draft_per_family: 30
+  # Questions drafted per family (spec 2026-10-25): advice and decision are
+  # the "knows you" jobs; honesty and restraint are guardrails.
+  draft_advice: 40
+  draft_decision: 40
+  draft_honesty: 20
+  draft_restraint: 20
   min_per_family: 10
   # recall_unseen pages must be at most this similar (TF-IDF cosine) to
   # every training page.
