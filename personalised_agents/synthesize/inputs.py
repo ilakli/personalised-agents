@@ -15,6 +15,7 @@ from personalised_agents.curate.store import item_id, load_effective_decisions
 from personalised_agents.enrich.clusters import load_clusters
 from personalised_agents.enrich.fetch import PageRecord, load_pages
 from personalised_agents.enrich.intent import effective_narratives, read_intent, strip_tags
+from personalised_agents.extract.records import HistoryRecord
 
 
 def page_item_id(url: str) -> str:
@@ -146,3 +147,10 @@ def write_holdout(holdout_ids: Sequence[str], path: str | Path) -> None:
     path.write_text(
         json.dumps({"page_ids": list(holdout_ids)}, indent=2) + "\n", encoding="utf-8"
     )
+
+
+def snapshot_month(records: Sequence[HistoryRecord]) -> str | None:
+    """The month of the latest visit ('August 2026'): where the model's
+    knowledge of the person ends."""
+    latest = max((t for record in records for t in record.visit_times), default=None)
+    return latest.strftime("%B %Y") if latest else None

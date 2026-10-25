@@ -15,7 +15,8 @@ from personalised_agents.curate.store import load_effective_decisions
 from personalised_agents.enrich.intent import read_intent, undecided_intent
 from personalised_agents.synthesize.candidates import make_candidate, write_candidates
 from personalised_agents.synthesize.generic import default_fetch_text, load_generic_examples
-from personalised_agents.synthesize.inputs import load_bundle, write_holdout
+from personalised_agents.extract.records import read_jsonl
+from personalised_agents.synthesize.inputs import load_bundle, snapshot_month, write_holdout
 from personalised_agents.synthesize.prompts import build_requests, mix_counts, parse_example
 from personalised_agents.synthesize.validate import validate_example
 
@@ -72,10 +73,13 @@ def run(args: argparse.Namespace) -> int:
         return 1
     write_holdout(bundle.holdout_ids, holdout_path)
 
+    history_path = Path(config.extract.output_path)
+    snapshot = (snapshot_month(read_jsonl(history_path)) if history_path.exists() else None) \
+        or "the end of the data"
     counts = mix_counts(synth.total_examples, synth)
     requests, grounding_map, narrative_map = build_requests(
         bundle, counts,
-        model=synth.synthesis_model, page_char_limit=synth.page_char_limit, seed=synth.seed,
+        model=synth.synthesis_model, seed=synth.seed, snapshot=snapshot,
     )
     situated = sum(1 for n in narrative_map.values() if n)
     if situated:
@@ -84,8 +88,6 @@ def run(args: argparse.Namespace) -> int:
             f"({len(bundle.cluster_narratives)} cluster + {'1' if bundle.global_narrative else '0'} global). "
             "Regenerated examples get new ids, so this is a fresh review pass."
         )
-    if counts.get("self", 0) and not any(cid.startswith("self-") for cid in grounding_map):
-        print("No effective intent narratives: self examples skipped (run enrich --intent, then review the intent tab).")
     print(f"Submitting {len(requests)} generation requests...")
     results = client.run(requests)
 

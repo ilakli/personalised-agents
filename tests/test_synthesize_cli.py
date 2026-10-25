@@ -50,9 +50,9 @@ def corpus(tmp_path, monkeypatch):
             out = {}
             for request in requests:
                 cid = request["custom_id"]
-                if cid == "recall-00000":
+                if cid == "advice-00000":
                     out[cid] = "not json at all"
-                elif cid == "absorption-00000":
+                elif cid == "decision-00000":
                     out[cid] = SHORT
                 else:
                     out[cid] = GOOD
@@ -85,14 +85,13 @@ def test_writes_candidates_holdout_and_rejects(tmp_path, corpus, capsys):
     code = main(args(tmp_path, corpus))
     assert code == 0
     candidates = read_candidates(tmp_path / "sft_candidates.jsonl")
-    # 20 examples requested -> interest 6, recall 5, curation 4, absorption 3,
-    # self 2; no narratives so self is skipped -> 18 requests, 1 junk reject
-    # (recall-00000) -> 17, + 2 generic (10% of 20) = 19.
+    # 20 examples requested -> advice 8, decision 8, honesty 2, restraint 2 =
+    # 20 requests, 1 junk reject (advice-00000) -> 19, + 2 generic (10% of 20) = 21.
     types = {c.example_type for c in candidates}
-    assert "generic" in types and "interest" in types
-    assert len(candidates) == 19
+    assert types == {"advice", "decision", "honesty", "restraint", "generic"}
+    assert len(candidates) == 21
     rejects = (tmp_path / "rejects.jsonl").read_text().splitlines()
-    assert len(rejects) == 1 and "recall-00000" in rejects[0]
+    assert len(rejects) == 1 and "advice-00000" in rejects[0]
     holdout = json.loads((tmp_path / "holdout.json").read_text())
     assert isinstance(holdout["page_ids"], list)
 
@@ -144,14 +143,36 @@ def test_undecided_intent_blocks_synthesize(tmp_path, corpus, capsys):
     assert not (tmp_path / "holdout.json").exists()
 
 
-def test_kept_intent_enables_self_examples_and_announces_fresh_review(tmp_path, corpus, capsys):
+def test_kept_intent_situates_examples_and_announces_fresh_review(tmp_path, corpus, capsys):
     add_intent(corpus, tmp_path / "decisions.jsonl", verdict="keep")
     assert main(args(tmp_path, corpus)) == 0
-    candidates = read_candidates(tmp_path / "sft_candidates.jsonl")
-    assert [c.example_type for c in candidates].count("self") == 2
     assert "fresh review pass" in capsys.readouterr().out
 
 
-def test_self_skip_is_announced_without_narratives(tmp_path, corpus, capsys):
+def test_prompts_carry_the_snapshot_month_from_history(tmp_path, corpus, monkeypatch):
+    from datetime import datetime, timezone
+
+    from personalised_agents.extract.records import HistoryRecord, write_jsonl
+
+    history = tmp_path / "history.jsonl"
+    write_jsonl([HistoryRecord(
+        url="https://docs.example.com/0", title="Guide", browser="chrome",
+        visit_times=(datetime(2026, 8, 31, tzinfo=timezone.utc),), session_ids=("s",),
+        dwell_seconds=(60,),
+    )], history)
+    (tmp_path / "config.yaml").write_text(
+        f"extract:\n  output_path: {json.dumps(str(history))}\n"
+        "synthesize:\n  total_examples: 20\n  holdout_fraction: 0.1\n"
+        f"  generic_cache_path: {tmp_path / 'dolly-cache.jsonl'}\n"
+    )
+    seen = []
+
+    class Capture:
+        def run(self, requests):
+            seen.extend(requests)
+            return {}
+
+    monkeypatch.setattr(synth_cli, "make_batch_client", lambda config: Capture())
     assert main(args(tmp_path, corpus)) == 0
-    assert "self examples skipped" in capsys.readouterr().out
+    advice = [r["params"]["messages"][0]["content"] for r in seen if r["custom_id"].startswith("advice")]
+    assert advice and all("ends in August 2026" in text for text in advice)

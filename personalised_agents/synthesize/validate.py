@@ -16,6 +16,7 @@ from personalised_agents.enrich.fetch import PageRecord
 from personalised_agents.enrich.intent_validate import digit_tokens, number_allowed
 
 HARD = ("bad-shape", "unknown-grounding", "foreign-url", "no-grounding", "scrub")
+UNGROUNDED = ("honesty", "restraint", "generic")  # built from no pages
 SOFT = ("no-title-overlap", "short-answer")
 
 URL_PATTERN = re.compile(r"https?://[^\s)\"'<>]+", re.IGNORECASE)
@@ -63,7 +64,7 @@ def validate_example(
     if example_type == "generic":
         return hard, flags
 
-    if not grounding:
+    if not grounding and example_type not in UNGROUNDED:
         hard.append("no-grounding")
     unknown = [g for g in grounding if g not in pages_by_id]
     if unknown:

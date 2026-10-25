@@ -1,12 +1,20 @@
 import json
+from datetime import datetime, timezone
 
 import pytest
 
 from personalised_agents.config import SynthesizeConfig
 from personalised_agents.enrich.fetch import PageRecord
-from personalised_agents.synthesize.inputs import CorpusBundle
-from personalised_agents.synthesize.prompts import build_requests, mix_counts, parse_example
-from personalised_agents.synthesize.prompts import route_narratives
+from personalised_agents.extract.records import HistoryRecord
+from personalised_agents.synthesize.inputs import CorpusBundle, snapshot_month
+from personalised_agents.synthesize.prompts import (
+    TYPES,
+    build_requests,
+    mix_counts,
+    parse_example,
+    topic_groups,
+    topic_narratives,
+)
 
 
 def page(i):
@@ -17,129 +25,138 @@ def page(i):
     )
 
 
-BUNDLE = CorpusBundle(
-    pages=tuple(page(i) for i in range(10)),
-    holdout_ids=(),
-    profile="# Browsing profile\n\n## Interests\n- **Guides** — 10 pages\n",
-    trails=({"session_id": "s", "pages": [{"url": "https://docs.example.com/0", "title": "Guide 0", "visited_at": "t"}]},),
+PAGES = tuple(page(i) for i in range(10))
+TRAILS = (
+    {"session_id": "a", "pages": [{"url": PAGES[0].url, "title": "Trail in guides"},
+                                  {"url": PAGES[1].url, "title": "More guides"}]},
+    {"session_id": "b", "pages": [{"url": PAGES[7].url, "title": "Trail elsewhere"},
+                                  {"url": PAGES[8].url, "title": "Still elsewhere"}]},
 )
+BUNDLE = CorpusBundle(
+    pages=PAGES, holdout_ids=(), profile="# Browsing profile\n", trails=TRAILS,
+    page_cluster={p.page_id: (0 if i < 5 else 1) for i, p in enumerate(PAGES)},
+    cluster_labels={0: "Guides", 1: "Other"},
+    cluster_narratives={0: "You keep returning to guides.", 1: "You browse other things."},
+    global_narrative="Right now you are exploring guides.",
+)
+SNAPSHOT = "August 2026"
+
+
+def content(request):
+    return request["params"]["messages"][0]["content"]
+
+
+def build(counts, bundle=BUNDLE, seed=7):
+    return build_requests(bundle, counts, model="m", seed=seed, snapshot=SNAPSHOT)
 
 
 def test_mix_counts_follow_config():
-    counts = mix_counts(100, SynthesizeConfig())
-    assert counts == {"interest": 30, "recall": 25, "curation": 20, "absorption": 15, "self": 10}
+    assert mix_counts(100, SynthesizeConfig()) == {"advice": 40, "decision": 40, "honesty": 10, "restraint": 10}
+    assert TYPES == ("advice", "decision", "honesty", "restraint")
 
 
 def test_requests_are_deterministic_and_mapped():
-    counts = {"interest": 2, "recall": 2, "curation": 1, "absorption": 1}
-    r1, g1, _ = build_requests(BUNDLE, counts, model="claude-sonnet-5", page_char_limit=500, seed=7)
-    r2, g2, _ = build_requests(BUNDLE, counts, model="claude-sonnet-5", page_char_limit=500, seed=7)
-    assert [r["custom_id"] for r in r1] == [r["custom_id"] for r in r2]
-    assert g1 == g2
-    assert len(r1) == 6
-    assert all(g1[r["custom_id"]] for r in r1)  # every request grounded
+    counts = {"advice": 3, "decision": 3, "honesty": 2, "restraint": 2}
+    r1, g1, n1 = build(counts)
+    r2, g2, n2 = build(counts)
+    assert [content(r) for r in r1] == [content(r) for r in r2] and g1 == g2 and n1 == n2
+    assert [r["custom_id"] for r in r1][:2] == ["advice-00000", "advice-00001"]
+    assert len(r1) == 10
 
 
-def test_prompts_carry_grounding_content_and_json_instruction():
-    counts = {"interest": 0, "recall": 1, "curation": 0, "absorption": 0}
-    [request], grounding, _ = build_requests(BUNDLE, counts, model="claude-sonnet-5", page_char_limit=500, seed=7)
-    content = request["params"]["messages"][0]["content"]
-    assert "ONLY a JSON object" in content
-    gid = grounding[request["custom_id"]][0]
-    grounded_page = next(p for p in BUNDLE.pages if p.page_id == gid)
-    assert grounded_page.title in content
-    assert request["params"]["model"] == "claude-sonnet-5"
+def test_advice_and_decision_draw_pages_from_one_topic():
+    requests, grounding, narratives = build({"advice": 8, "decision": 8})
+    for request in requests:
+        ids = grounding[request["custom_id"]]
+        clusters = {BUNDLE.page_cluster[i] for i in ids}
+        assert len(ids) == 3 and len(clusters) == 1
+        [cid] = clusters
+        assert narratives[request["custom_id"]] == topic_narratives(BUNDLE, cid)
+        other = BUNDLE.cluster_narratives[1 - cid]
+        assert other not in content(request)
 
 
-def test_absorption_truncates_page_text():
-    counts = {"interest": 0, "recall": 0, "curation": 0, "absorption": 1}
-    [request], _, _ = build_requests(BUNDLE, counts, model="claude-sonnet-5", page_char_limit=50, seed=7)
-    content = request["params"]["messages"][0]["content"]
-    assert "body " * 40 not in content
+def test_advice_trails_come_from_the_same_topic():
+    requests, grounding, _ = build({"advice": 8})
+    for request in requests:
+        cid = BUNDLE.page_cluster[grounding[request["custom_id"]][0]]
+        text = content(request)
+        if cid == 0:
+            assert "Trail in guides" in text and "Trail elsewhere" not in text
+        else:
+            assert "Trail elsewhere" in text and "Trail in guides" not in text
+
+
+def test_every_grounded_prompt_carries_the_no_clock_rule():
+    requests, _, _ = build({"advice": 2, "decision": 2})
+    for request in requests:
+        text = content(request)
+        assert "ends in August 2026" in text
+        assert 'never says "recently"' in text
+        assert "never presents these pages as everything" in text
+        assert "ONLY a JSON object" in text and "ONLY facts present in the records" in text
+        assert "ONE situating clause" in text
+
+
+def test_honesty_declines_with_notes_and_no_pages():
+    requests, grounding, narratives = build({"honesty": 4})
+    for request in requests:
+        assert grounding[request["custom_id"]] == ()
+        text = content(request)
+        assert "cannot see their browsing" in text and "browser history" in text
+        assert "ends in August 2026" in text
+        for note in narratives[request["custom_id"]]:
+            assert note in text
+
+
+def test_restraint_has_nothing_personal():
+    requests, grounding, narratives = build({"restraint": 4})
+    for request in requests:
+        text = content(request)
+        assert grounding[request["custom_id"]] == () and narratives[request["custom_id"]] == ()
+        assert "says nothing" in text and "does not depend on who is asking" in text
+        assert "Guide 0" not in text and "returning to guides" not in text
+
+
+def test_topics_are_weighted_by_training_pages_and_small_topics_give_fewer_pages():
+    pages = PAGES[:6]
+    bundle = CorpusBundle(
+        pages=pages, holdout_ids=(), profile="", trails=(),
+        page_cluster={**{p.page_id: 0 for p in pages[:5]}, pages[5].page_id: 1, "held-out-only": 2},
+        cluster_labels={0: "Guides", 1: "Tiny", 2: "AllHeldOut"},
+    )
+    assert set(topic_groups(bundle)) == {0, 1}
+    requests, grounding, _ = build({"decision": 60}, bundle=bundle)
+    sizes = {len(ids) for ids in grounding.values()}
+    assert sizes == {1, 3}
+    assert not any("AllHeldOut" in content(r) for r in requests)
+
+
+def test_pages_outside_every_cluster_form_one_topic():
+    bundle = CorpusBundle(pages=PAGES, holdout_ids=(), profile="", trails=())
+    assert list(topic_groups(bundle)) == [None]
+    requests, grounding, narratives = build({"advice": 2, "honesty": 1}, bundle=bundle)
+    assert all(len(grounding[r["custom_id"]]) == 3 for r in requests if r["custom_id"].startswith("advice"))
+    assert "their interests" in content(requests[0])
+
+
+def test_snapshot_month_is_the_latest_visit():
+    def record(*days):
+        times = tuple(datetime(2026, m, d, tzinfo=timezone.utc) for m, d in days)
+        return HistoryRecord(url="https://docs.example.com/x", title="x", browser="chrome",
+                             visit_times=times, session_ids=("s",) * len(times),
+                             dwell_seconds=(1,) * len(times))
+    assert snapshot_month([record((5, 1)), record((8, 31), (3, 2))]) == "August 2026"
+    assert snapshot_month([]) is None
 
 
 def test_parse_example_accepts_clean_and_fenced_json():
     payload = {"messages": [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}]}
     assert parse_example(json.dumps(payload)) == payload["messages"]
-    fenced = "```json\n" + json.dumps(payload) + "\n```"
-    assert parse_example(fenced) == payload["messages"]
+    assert parse_example("```json\n" + json.dumps(payload) + "\n```") == payload["messages"]
 
 
 def test_parse_example_rejects_junk():
     for junk in ("not json", '{"nope": 1}', '{"messages": "x"}'):
         with pytest.raises(ValueError):
             parse_example(junk)
-
-
-def bundle_with_intent():
-    pages = tuple(page(i) for i in range(10))
-    page_cluster = {p.page_id: (0 if i < 5 else 1) for i, p in enumerate(pages)}
-    return CorpusBundle(
-        pages=pages, holdout_ids=(), profile=BUNDLE.profile, trails=BUNDLE.trails,
-        page_cluster=page_cluster, cluster_labels={0: "Guides", 1: "Other"},
-        cluster_narratives={0: "You keep returning to guides."},
-        global_narrative="Right now you are exploring guides.",
-    )
-
-
-def test_route_narratives_only_for_relevant_clusters_plus_global():
-    b = bundle_with_intent()
-    assert route_narratives(b, [b.pages[0]]) == ("You keep returning to guides.", "Right now you are exploring guides.")
-    assert route_narratives(b, [b.pages[7]]) == ("Right now you are exploring guides.",)
-    assert route_narratives(BUNDLE, [BUNDLE.pages[0]]) == ()
-
-
-def test_requests_embed_only_routed_narratives_verbatim_and_situating_rule():
-    b = bundle_with_intent()
-    counts = {"interest": 0, "recall": 6, "curation": 0, "absorption": 0, "self": 0}
-    requests, grounding, narratives = build_requests(b, counts, model="m", page_char_limit=500, seed=7)
-    for request in requests:
-        content = request["params"]["messages"][0]["content"]
-        routed = narratives[request["custom_id"]]
-        assert routed == route_narratives(b, [p for p in b.pages if p.page_id in grounding[request["custom_id"]]])
-        assert ("About this person" in content) == bool(routed)
-        for text in routed:
-            assert text in content
-        if routed:
-            assert "ONE situating clause" in content and "never a recap" in content
-        clusters = {b.page_cluster[i] for i in grounding[request["custom_id"]]}
-        if 0 not in clusters:
-            assert "You keep returning to guides." not in content
-
-
-def test_self_requests_use_one_narrated_cluster():
-    b = bundle_with_intent()
-    counts = {"interest": 0, "recall": 0, "curation": 0, "absorption": 0, "self": 3}
-    requests, grounding, narratives = build_requests(b, counts, model="m", page_char_limit=500, seed=7)
-    assert [r["custom_id"] for r in requests] == ["self-00000", "self-00001", "self-00002"]
-    for request in requests:
-        ids = grounding[request["custom_id"]]
-        assert len(ids) == 2 and all(b.page_cluster[i] == 0 for i in ids)
-        content = request["params"]["messages"][0]["content"]
-        assert "why do I keep reading about" in content and "Guides" in content
-        assert "no square-bracket tags" in content
-        assert narratives[request["custom_id"]] == ("You keep returning to guides.", "Right now you are exploring guides.")
-
-
-def test_self_requests_are_skipped_without_narratives():
-    counts = {"interest": 1, "recall": 0, "curation": 0, "absorption": 0, "self": 3}
-    requests, _, narratives = build_requests(BUNDLE, counts, model="m", page_char_limit=500, seed=7)
-    assert [r["custom_id"] for r in requests] == ["interest-00000"]
-    assert narratives["interest-00000"] == ()
-
-
-def test_absorption_is_reframed_only_when_narratives_are_attached():
-    b = bundle_with_intent()
-    counts = {"interest": 0, "recall": 0, "curation": 0, "absorption": 4, "self": 0}
-    requests, _, narratives = build_requests(b, counts, model="m", page_char_limit=500, seed=7)
-    for request in requests:
-        content = request["params"]["messages"][0]["content"]
-        assert ("given what this person is doing" in content) == bool(narratives[request["custom_id"]])
-
-
-def test_pre_intent_sampling_is_unchanged_by_self_slot():
-    counts_old = {"interest": 2, "recall": 2, "curation": 1, "absorption": 1}
-    counts_new = {**counts_old, "self": 2}
-    _, g_old, _ = build_requests(BUNDLE, counts_old, model="m", page_char_limit=500, seed=7)
-    _, g_new, _ = build_requests(bundle_with_intent(), counts_new, model="m", page_char_limit=500, seed=7)
-    assert {k: v for k, v in g_new.items() if not k.startswith("self")} == g_old

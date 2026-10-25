@@ -49,9 +49,9 @@ def test_make_candidate_strips_extra_keys_before_hashing():
     assert dirty_candidate.candidate_id == clean_candidate.candidate_id
 
 
-def test_self_is_a_known_example_type():
+def test_the_knows_you_types_are_the_example_types():
     from personalised_agents.synthesize.candidates import EXAMPLE_TYPES
-    assert "self" in EXAMPLE_TYPES
+    assert EXAMPLE_TYPES == ("advice", "decision", "honesty", "restraint", "generic")
 
 
 def test_jsonl_roundtrip(tmp_path):

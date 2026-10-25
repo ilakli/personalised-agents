@@ -74,7 +74,7 @@ def test_full_synthetic_pipeline(world, capsys):
                  "--holdout", str(tmp / "holdout.json")]) == 0
     candidates = read_candidates(tmp / "cands.jsonl")
     assert candidates
-    assert any(c.example_type == "self" for c in candidates)
+    assert any(c.example_type == "honesty" for c in candidates)
 
     flagged = [c for c in candidates if c.flags]
     if flagged:  # reject one flagged candidate through the store, like the app would

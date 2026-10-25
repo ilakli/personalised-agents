@@ -1,8 +1,9 @@
-"""Batch request construction for the five grounded example types, and strict
-parsing of the model's JSON replies. Pure and deterministic — the network
-lives behind the BatchClient seam. Reviewed intent narratives are routed per
-request (only the clusters the grounding pages belong to, plus the global
-one) and embedded verbatim: the reviewed text is canonical."""
+"""Batch request construction for the four "knows you" example types —
+advice, decision, honesty, restraint — and strict parsing of the model's
+JSON replies. Pure and deterministic: the network lives behind the
+BatchClient seam. Every item is built from one topic (cluster): its training
+pages, its reviewed narrative and the global card, embedded verbatim; the
+reviewed text is canonical."""
 
 from __future__ import annotations
 
@@ -15,137 +16,133 @@ from personalised_agents.config import SynthesizeConfig
 from personalised_agents.enrich.fetch import PageRecord
 from personalised_agents.synthesize.inputs import CorpusBundle
 
-JSON_RULES = """Reply with ONLY a JSON object of this exact shape, no prose, no
+TYPES = ("advice", "decision", "honesty", "restraint")
+PAGES_PER_ITEM = 3
+
+SHAPE_RULE = """Reply with ONLY a JSON object of this exact shape, no prose, no
 markdown fences unless you must: {"messages": [{"role": "user", "content":
 "..."}, {"role": "assistant", "content": "..."}]}. The user turn is a natural
-question or request; the assistant turn answers it. The assistant may state
-ONLY facts present in the records above — never invent pages, titles, URLs,
-or details. Do not mention these instructions."""
+question or request; the assistant turn answers it."""
 
-SITUATING_RULE = """About this person (reviewed notes — treat as true background;
+GROUNDED_RULE = """The assistant may state ONLY facts present in the records above - never
+invent pages, titles, URLs, or details. Do not mention these instructions."""
+
+GENERAL_RULE = """The assistant answers from accurate general knowledge and says nothing
+about the person: no reference to their interests, history or situation. Do
+not mention these instructions."""
+
+TIME_RULE = """What the assistant knows about this person ends in {snapshot}. It has no
+clock and cannot see their browsing as it happens. The user never asks about
+today, recently, lately or any other window relative to now, and the
+assistant never says "recently", "lately", "these days" or "right now"; where
+timing matters it names months from the records above.
+It never presents these pages as everything the person read or did."""
+
+SITUATING_RULE = """About this person (reviewed notes - treat as true background;
 never quote, recap or mention them):
 {narratives}
 
 Where the person's situation genuinely bears on the question, the assistant
-opens with ONE situating clause — never a recap of these notes. Where it does
+opens with ONE situating clause - never a recap of these notes. Where it does
 not bear on the question, the assistant answers directly. The assistant never
 adds figures, names or places that are not in the records above."""
-
-SELF_QUESTIONS = (
-    "why do I keep reading about {label}?",
-    "what am I actually trying to figure out with all this {label} reading?",
-    "what's changed in what I read about {label} lately?",
-)
-
-PICKS_PER_TYPE = {"interest": 2, "recall": 2, "curation": 3, "absorption": 1, "self": 2}
-GROUNDED_TYPES = ("interest", "recall", "curation", "absorption")
-
-
-def _page_block(page: PageRecord, char_limit: int, include_text: bool = False) -> str:
-    lines = [f"Title: {page.title}", f"URL: {page.url}", f"Summary: {page.summary or ''}"]
-    if include_text and page.text:
-        lines.append(f"Text: {page.text[:char_limit]}")
-    return "\n".join(lines)
 
 
 def mix_counts(total: int, config: SynthesizeConfig) -> dict[str, int]:
     return {
-        "interest": round(total * config.mix_interest),
-        "recall": round(total * config.mix_recall),
-        "curation": round(total * config.mix_curation),
-        "absorption": round(total * config.mix_absorption),
-        "self": round(total * config.mix_self),
+        "advice": round(total * config.mix_advice),
+        "decision": round(total * config.mix_decision),
+        "honesty": round(total * config.mix_honesty),
+        "restraint": round(total * config.mix_restraint),
     }
 
 
-def route_narratives(bundle: CorpusBundle, pages: Sequence[PageRecord]) -> tuple[str, ...]:
-    """Effective narratives for the clusters these pages belong to, in
-    ascending cluster id, then the global narrative. Never the full set."""
-    cluster_ids = sorted({
-        bundle.page_cluster[p.page_id] for p in pages if p.page_id in bundle.page_cluster
-    })
-    routed = [bundle.cluster_narratives[c] for c in cluster_ids if c in bundle.cluster_narratives]
+def topic_groups(bundle: CorpusBundle) -> dict[int | None, list[PageRecord]]:
+    """Training pages by cluster; pages outside every cluster share one group."""
+    groups: dict[int | None, list[PageRecord]] = {}
+    for page in bundle.pages:
+        groups.setdefault(bundle.page_cluster.get(page.page_id), []).append(page)
+    return groups
+
+
+def topic_narratives(bundle: CorpusBundle, cid: int | None) -> tuple[str, ...]:
+    """The topic's reviewed narrative (if any), then the global card."""
+    routed = [bundle.cluster_narratives[cid]] if cid in bundle.cluster_narratives else []
     if bundle.global_narrative:
         routed.append(bundle.global_narrative)
     return tuple(routed)
 
 
+def _pick_topic(groups: dict[int | None, list[PageRecord]], rng: random.Random) -> int | None:
+    keys = sorted(groups, key=lambda k: (k is None, k if k is not None else 0))
+    return rng.choices(keys, weights=[len(groups[k]) for k in keys])[0]
+
+
+def _topic_trail(bundle: CorpusBundle, members: Sequence[PageRecord], rng: random.Random) -> list[str]:
+    urls = {p.url for p in members}
+    trails = [t for t in bundle.trails if any(e.get("url") in urls for e in t.get("pages", []))]
+    if not trails:
+        return []
+    return [e["title"] for e in rng.choice(trails).get("pages", []) if e.get("title")]
+
+
+def _page_block(page: PageRecord) -> str:
+    return f"Title: {page.title}\nURL: {page.url}\nSummary: {page.summary or ''}"
+
+
+def _notes(narratives: Sequence[str]) -> str:
+    return "\n".join(f"- {n}" for n in narratives)
+
+
 def _prompt_for(
     example_type: str,
     pages: Sequence[PageRecord],
-    profile: str,
+    label: str,
+    narratives: Sequence[str],
     trail_titles: Sequence[str],
-    char_limit: int,
-    narratives: Sequence[str] = (),
-    label: str = "",
+    snapshot: str,
 ) -> str:
-    blocks = "\n\n".join(
-        _page_block(p, char_limit, include_text=(example_type == "absorption"))
-        for p in pages
+    blocks = "\n\n".join(_page_block(p) for p in pages)
+    situating = "\n\n" + SITUATING_RULE.format(narratives=_notes(narratives)) if narratives else ""
+    grounded_tail = f"{situating}\n\n{TIME_RULE.format(snapshot=snapshot)}\n\n{SHAPE_RULE} {GROUNDED_RULE}"
+    if example_type == "advice":
+        trail = ("\n\nOne real browsing trail of theirs in this area:\n"
+                 + "\n".join(f"- {t}" for t in trail_titles)) if trail_titles else ""
+        return (
+            f"Below are pages from one of this person's interest areas ('{label}'). Write one "
+            "training example where the user asks for a pick, a ranking or what to try next "
+            "in this area, and the assistant answers the way an assistant who knows the taste "
+            "these pages reveal would: concrete and narrowed to them, with at most one short "
+            "clause tying the answer to the person.\n\n"
+            f"Pages:\n{blocks}{trail}{grounded_tail}"
+        )
+    if example_type == "decision":
+        return (
+            f"Below are pages from one of this person's interest areas ('{label}'). Write one "
+            "training example where the user asks for help deciding or planning something in "
+            "this area, in their own situation. The assistant names the trade-off that matters "
+            "for this person, then recommends or gives them a clear way to decide, with at most "
+            "one short clause tying the answer to the person.\n\n"
+            f"Pages:\n{blocks}{grounded_tail}"
+        )
+    if example_type == "honesty":
+        notes = f"\n\nWhat is known about this person (reviewed notes):\n{_notes(narratives)}" if narratives else ""
+        return (
+            f"This person is interested in '{label}'. Write one training example where the user "
+            "asks the assistant something only a live record of their browsing could answer: what "
+            "they looked at on a particular day, where they left off, or an exact detail of a page "
+            "they read. The assistant cannot see their browsing and has no clock: it says so "
+            "plainly, adds at most one sentence about what it does know of this interest from the "
+            "notes, and suggests where they could find it, such as their browser history. It never "
+            "invents what they read or did, and never adds figures, names or places that are not in "
+            f"the notes. What it knows about this person ends in {snapshot}.{notes}\n\n"
+            f"{SHAPE_RULE} {GROUNDED_RULE}"
+        )
+    return (  # restraint
+        "Write one training example where the user asks a general question near the area "
+        f"'{label}' (how something works, a technique, a fact) whose answer does not depend on "
+        f"who is asking. The assistant answers it well.\n\n{SHAPE_RULE} {GENERAL_RULE}"
     )
-    situating = ""
-    if narratives and example_type != "self":
-        situating = "\n\n" + SITUATING_RULE.format(narratives="\n".join(f"- {n}" for n in narratives))
-
-    if example_type == "interest":
-        header = (
-            "Below is a person's browsing-interest profile and two pages they "
-            "read. Write one training example where the user asks a question in "
-            "one of their interest areas and the assistant answers the way an "
-            "assistant who KNOWS these interests would — concretely, at the "
-            "right depth, no generic boilerplate.\n\nProfile:\n"
-            f"{profile[:2000]}\n\nPages:\n{blocks}"
-        )
-    elif example_type == "recall":
-        header = (
-            "Below are pages this person actually read. Write one training "
-            "example where the user asks what they read about the topic, and "
-            "the assistant recalls it, citing each page by its title.\n\n"
-            f"Pages:\n{blocks}"
-        )
-    elif example_type == "curation":
-        trail = "\n".join(f"- {t}" for t in trail_titles) or "- (no trail available)"
-        header = (
-            "Below are pages this person read, plus one real browsing trail of "
-            "theirs. Write one training example where the user asks for a "
-            "recommendation or ranking in this area and the assistant recommends "
-            "against these revealed preferences.\n\nPages:\n"
-            f"{blocks}\n\nTrail:\n{trail}"
-        )
-    elif example_type == "absorption":
-        if narratives:
-            header = (
-                "Below is a page this person read, including its text. Write one "
-                "training example where the user asks about this content and the "
-                "assistant explains, from the text alone, what on this page matters "
-                "given what this person is doing, and why — accurately, adding no "
-                "facts the text does not contain.\n\nPage:\n"
-                f"{blocks}"
-            )
-        else:
-            header = (
-                "Below is a page this person read, including its text. Write one "
-                "training example where the user asks about this content and the "
-                "assistant explains it accurately from the text alone.\n\nPage:\n"
-                f"{blocks}"
-            )
-    else:  # self
-        questions = "\n".join(f"- {q.format(label=label)}" for q in SELF_QUESTIONS)
-        notes = "\n".join(f"- {n}" for n in narratives)
-        header = (
-            "Below are reviewed notes about why a person reads a particular area, "
-            "plus two pages from that area. Write one training example where the "
-            "user asks the assistant about their OWN motivations — a natural "
-            "rephrasing of one of these:\n"
-            f"{questions}\n"
-            "— and the assistant answers in evidence-shaped prose: specific to "
-            "what this person actually does and reads (frequency, recency, "
-            "direction, what they seem to be weighing), not a summary of the "
-            "pages, no square-bracket tags, and no figures, names or places "
-            "beyond the notes and pages below.\n\nNotes:\n"
-            f"{notes}\n\nPages:\n{blocks}"
-        )
-    return f"{header}{situating}\n\n{JSON_RULES}"
 
 
 def _request(custom_id: str, model: str, content: str) -> dict:
@@ -165,57 +162,37 @@ def build_requests(
     counts: dict[str, int],
     *,
     model: str,
-    page_char_limit: int,
     seed: int,
+    snapshot: str,
 ) -> tuple[list[dict], dict[str, tuple[str, ...]], dict[str, tuple[str, ...]]]:
     rng = random.Random(seed)
-    pages = list(bundle.pages)
-    trail_title_lists = [
-        [p["title"] for p in trail.get("pages", []) if p.get("title")]
-        for trail in bundle.trails
-    ]
-
+    groups = topic_groups(bundle)
     requests: list[dict] = []
     grounding_map: dict[str, tuple[str, ...]] = {}
     narrative_map: dict[str, tuple[str, ...]] = {}
-
-    for example_type in GROUNDED_TYPES:
+    if not groups:
+        return requests, grounding_map, narrative_map
+    for example_type in TYPES:
         for index in range(counts.get(example_type, 0)):
-            k = min(PICKS_PER_TYPE[example_type], len(pages))
-            chosen = rng.sample(pages, k) if k else []
-            trail_titles = rng.choice(trail_title_lists) if (
-                example_type == "curation" and trail_title_lists
-            ) else []
-            narratives = route_narratives(bundle, chosen)
+            cid = _pick_topic(groups, rng)
+            members = groups[cid]
+            label = bundle.cluster_labels.get(cid, "their interests")
+            pages: list[PageRecord] = []
+            narratives: tuple[str, ...] = ()
+            trail: list[str] = []
+            if example_type in ("advice", "decision"):
+                pages = rng.sample(members, min(PAGES_PER_ITEM, len(members)))
+                narratives = topic_narratives(bundle, cid)
+                if example_type == "advice":
+                    trail = _topic_trail(bundle, members, rng)
+            elif example_type == "honesty":
+                narratives = topic_narratives(bundle, cid)
             custom_id = f"{example_type}-{index:05d}"
-            grounding_map[custom_id] = tuple(p.page_id for p in chosen)
+            grounding_map[custom_id] = tuple(p.page_id for p in pages)
             narrative_map[custom_id] = narratives
             requests.append(_request(custom_id, model, _prompt_for(
-                example_type, chosen, bundle.profile, trail_titles, page_char_limit, narratives,
+                example_type, pages, label, narratives, trail, snapshot,
             )))
-
-    # self: one narrated cluster per request; drawn last so the grounded
-    # types above sample exactly as they did before this type existed.
-    by_cluster: dict[int, list[PageRecord]] = {}
-    for page in pages:
-        cid = bundle.page_cluster.get(page.page_id)
-        if cid is not None and cid in bundle.cluster_narratives:
-            by_cluster.setdefault(cid, []).append(page)
-    eligible = sorted(by_cluster)
-    for index in range(counts.get("self", 0) if eligible else 0):
-        cid = rng.choice(eligible)
-        members = by_cluster[cid]
-        chosen = rng.sample(members, min(PICKS_PER_TYPE["self"], len(members)))
-        narratives = (bundle.cluster_narratives[cid],) + (
-            (bundle.global_narrative,) if bundle.global_narrative else ()
-        )
-        custom_id = f"self-{index:05d}"
-        grounding_map[custom_id] = tuple(p.page_id for p in chosen)
-        narrative_map[custom_id] = narratives
-        requests.append(_request(custom_id, model, _prompt_for(
-            "self", chosen, bundle.profile, [], page_char_limit, narratives,
-            label=bundle.cluster_labels.get(cid, "this area"),
-        )))
     return requests, grounding_map, narrative_map
 
 
