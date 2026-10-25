@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from datetime import datetime, timezone
 
 import pytest
@@ -165,3 +166,24 @@ def test_parse_example_rejects_junk():
 def test_parse_example_accepts_raw_newlines_inside_strings():
     raw = '{"messages": [{"role": "user", "content": "line one\nline two"}, {"role": "assistant", "content": "a"}]}'
     assert parse_example(raw)[0]["content"] == "line one\nline two"
+
+
+def test_advice_trails_keep_only_on_topic_titles_capped_at_ten():
+    entries = [{"url": PAGES[i].url, "title": f"Visit {n}: guide {i}"}
+               for n, i in enumerate([0, 7, 1, 8, 2, 9] + [3, 4] * 8)]
+    lonely = {"session_id": "l", "pages": [{"url": PAGES[0].url, "title": "Lonely visit"},
+                                           {"url": PAGES[7].url, "title": "Elsewhere"}]}
+    bundle = replace(BUNDLE, trails=({"session_id": "m", "pages": entries}, lonely))
+    requests, grounding, _ = build({"advice": 8}, bundle=bundle)
+    checked = 0
+    for request in requests:
+        if BUNDLE.page_cluster[grounding[request["custom_id"]][0]] != 0:
+            continue
+        text = content(request)
+        assert "Lonely visit" not in text and "Elsewhere" not in text
+        trail = text.split("One real browsing trail of theirs in this area:\n", 1)[1].split("\n\n", 1)[0]
+        lines = trail.splitlines()
+        assert len(lines) == 10
+        assert not any(f"guide {i}" in line for line in lines for i in (7, 8, 9))
+        checked += 1
+    assert checked

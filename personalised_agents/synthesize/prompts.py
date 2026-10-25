@@ -18,6 +18,7 @@ from personalised_agents.synthesize.inputs import CorpusBundle
 
 TYPES = ("advice", "decision", "honesty", "restraint")
 PAGES_PER_ITEM = 3
+TRAIL_TITLES = 10
 
 SHAPE_RULE = """Reply with ONLY a JSON object of this exact shape, no prose, no
 markdown fences unless you must: {"messages": [{"role": "user", "content":
@@ -79,11 +80,16 @@ def _pick_topic(groups: dict[int | None, list[PageRecord]], rng: random.Random) 
 
 
 def _topic_trail(bundle: CorpusBundle, members: Sequence[PageRecord], rng: random.Random) -> list[str]:
+    """One real browsing session's titles on this topic, in visit order: only
+    the session's pages that belong to the topic, at most TRAIL_TITLES of them.
+    Sessions with fewer than two on-topic pages are skipped."""
     urls = {p.url for p in members}
-    trails = [t for t in bundle.trails if any(e.get("url") in urls for e in t.get("pages", []))]
-    if not trails:
-        return []
-    return [e["title"] for e in rng.choice(trails).get("pages", []) if e.get("title")]
+    sessions = []
+    for trail in bundle.trails:
+        titles = [e["title"] for e in trail.get("pages", []) if e.get("url") in urls and e.get("title")]
+        if len(titles) >= 2:
+            sessions.append(titles)
+    return rng.choice(sessions)[:TRAIL_TITLES] if sessions else []
 
 
 def _page_block(page: PageRecord) -> str:
