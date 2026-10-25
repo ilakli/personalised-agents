@@ -202,7 +202,7 @@ def parse_example(text: str) -> list[dict]:
         cleaned = cleaned.split("\n", 1)[1] if "\n" in cleaned else ""
         cleaned = cleaned.rsplit("```", 1)[0].strip()
     try:
-        payload = json.loads(cleaned)
+        payload = json.loads(cleaned, strict=False)
     except json.JSONDecodeError as error:
         raise ValueError(f"not valid JSON: {error}") from error
     messages = payload.get("messages") if isinstance(payload, dict) else None

@@ -160,3 +160,8 @@ def test_parse_example_rejects_junk():
     for junk in ("not json", '{"nope": 1}', '{"messages": "x"}'):
         with pytest.raises(ValueError):
             parse_example(junk)
+
+
+def test_parse_example_accepts_raw_newlines_inside_strings():
+    raw = '{"messages": [{"role": "user", "content": "line one\nline two"}, {"role": "assistant", "content": "a"}]}'
+    assert parse_example(raw)[0]["content"] == "line one\nline two"

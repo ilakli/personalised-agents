@@ -18,7 +18,7 @@ from personalised_agents.synthesize.generic import default_fetch_text, load_gene
 from personalised_agents.extract.records import read_jsonl
 from personalised_agents.synthesize.inputs import load_bundle, snapshot_month, write_holdout
 from personalised_agents.synthesize.prompts import build_requests, mix_counts, parse_example
-from personalised_agents.synthesize.validate import validate_example
+from personalised_agents.synthesize.validate import personal_terms, validate_example
 
 FETCH_GENERIC = default_fetch_text
 
@@ -92,6 +92,8 @@ def run(args: argparse.Namespace) -> int:
     results = client.run(requests)
 
     pages_by_id = {p.page_id: p for p in bundle.pages}
+    terms = personal_terms(bundle.pages, [*bundle.cluster_narratives.values(),
+                                          *([bundle.global_narrative] if bundle.global_narrative else [])])
     rejects_path.parent.mkdir(parents=True, exist_ok=True)
     candidates = []
     rejected = 0
@@ -108,7 +110,7 @@ def run(args: argparse.Namespace) -> int:
             narratives_for_id = narrative_map.get(custom_id, ())
             hard, flags = validate_example(
                 example_type, messages, grounding, pages_by_id,
-                narratives=narratives_for_id,
+                narratives=narratives_for_id, personal_terms=terms,
             )
             if hard:
                 rejects.write(json.dumps({"custom_id": custom_id, "hard": hard}) + "\n")

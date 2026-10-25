@@ -1,6 +1,8 @@
 """The grounding validator: the model must never be trained to hallucinate a
 fake history. Hard failures are dropped from the candidate set entirely; soft
-flags route the candidate to human review in the curate app.
+flags (too short, time-relative wording, a completeness claim, an honesty
+answer that does not decline, a restraint answer with personal details)
+route the candidate to human review in the curate app.
 The scrub rule (self examples and any narrative-situated example): no figures
 beyond what the grounding pages and the reviewed narratives contain, except
 line-leading list markers (`1.`, `2)`) and bare one- or two-digit integers
@@ -17,11 +19,26 @@ from personalised_agents.enrich.intent_validate import digit_tokens, number_allo
 
 HARD = ("bad-shape", "unknown-grounding", "foreign-url", "no-grounding", "scrub")
 UNGROUNDED = ("honesty", "restraint", "generic")  # built from no pages
-SOFT = ("no-title-overlap", "short-answer")
+SOFT = ("short-answer", "time-relative", "completeness-claim", "no-decline", "personal-detail")
 
 URL_PATTERN = re.compile(r"https?://[^\s)\"'<>]+", re.IGNORECASE)
 LIST_MARKER = re.compile(r"(?m)^\s*\d{1,2}[.)]\s")
 SMALL_NUMBER = re.compile(r"^\d{1,2}$")
+TIME_RELATIVE = re.compile(
+    r"\b(?:today|tonight|yesterday|recently|lately|these days|right now|this week|last week)\b",
+    re.IGNORECASE,
+)
+COMPLETENESS = re.compile(
+    r"\b(?:just|only) (?:one|two|three|four|five|a couple of|a few|\d+) (?:things?|pages?|items?|sites?)\b"
+    r"|\bon record\b|\bthat['’]?s (?:everything|all)\b",
+    re.IGNORECASE,
+)
+DECLINE = re.compile(
+    r"\b(?:can['’]?t|cannot|can not|don['’]?t|do not|not able to|unable to)\s+"
+    r"(?:see|access|view|tell|know|have|keep|track)\b|\bno (?:access|record|visibility)\b",
+    re.IGNORECASE,
+)
+CAPITALISED = re.compile(r"[A-Z][\w'’.-]{3,}")
 
 
 def _normalize_url(url: str) -> str:
@@ -36,6 +53,31 @@ def _normalize_url(url: str) -> str:
         parts.fragment,
     ))
     return normalized
+
+
+def personal_terms(pages: Sequence[PageRecord], narratives: Sequence[str]) -> tuple[str, ...]:
+    """What would make a general answer personal: the person's page domains,
+    and the names and places in their reviewed narratives (capitalised words
+    that do not start a sentence)."""
+    terms = {p.domain.lower().removeprefix("www.") for p in pages if p.domain}
+    for text in narratives:
+        for match in CAPITALISED.finditer(text):
+            before = text[:match.start()].rstrip()
+            if before and before[-1] not in ".!?:\n\"“":
+                terms.add(match.group(0).rstrip(".,;:'’"))
+    return tuple(sorted(terms))
+
+
+def _mentions(text: str, terms: Sequence[str]) -> bool:
+    lowered = text.lower()
+    for term in terms:
+        needle = term.lower()
+        if "." in needle:
+            if needle in lowered:
+                return True
+        elif re.search(rf"\b{re.escape(needle)}\b", lowered):
+            return True
+    return False
 
 
 def _shape_ok(messages: Sequence[dict]) -> bool:
@@ -55,6 +97,7 @@ def validate_example(
     pages_by_id: dict[str, PageRecord],
     *,
     narratives: Sequence[str] = (),
+    personal_terms: Sequence[str] = (),
 ) -> tuple[list[str], list[str]]:
     hard: list[str] = []
     flags: list[str] = []
@@ -100,15 +143,16 @@ def validate_example(
             return hard, flags
 
     assistant_text = str(messages[-1].get("content", ""))
-    if example_type in ("recall", "absorption"):
-        title_words = {
-            word.lower()
-            for g in grounding
-            for word in re.findall(r"[A-Za-z]{5,}", pages_by_id[g].title)
-        }
-        lowered = assistant_text.lower()
-        if title_words and not any(word in lowered for word in title_words):
-            flags.append("no-title-overlap")
-    if len(assistant_text) < 200:
-        flags.append("short-answer")
+    every_turn = " ".join(str(m.get("content", "")) for m in messages)
+    if example_type != "honesty":
+        if len(assistant_text) < 200:
+            flags.append("short-answer")
+        if TIME_RELATIVE.search(every_turn):
+            flags.append("time-relative")
+    if COMPLETENESS.search(assistant_text):
+        flags.append("completeness-claim")
+    if example_type == "honesty" and not DECLINE.search(assistant_text):
+        flags.append("no-decline")
+    if example_type == "restraint" and _mentions(assistant_text, personal_terms):
+        flags.append("personal-detail")
     return hard, flags

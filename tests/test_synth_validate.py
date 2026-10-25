@@ -1,5 +1,5 @@
 from personalised_agents.enrich.fetch import PageRecord
-from personalised_agents.synthesize.validate import validate_example
+from personalised_agents.synthesize.validate import personal_terms, validate_example
 
 
 def page(url="https://docs.example.com/streaming-guide", title="Streaming Architecture Guide"):
@@ -56,14 +56,6 @@ def test_bad_shapes_are_hard():
     ):
         hard, _ = validate_example("recall", bad, ["aa"], PAGES)
         assert "bad-shape" in hard
-
-
-def test_title_overlap_flag_for_recall_only():
-    off_topic = "You read many interesting things last month, all of them great. " * 5
-    _, flags = validate_example("recall", msgs(off_topic), ["aa"], PAGES)
-    assert "no-title-overlap" in flags
-    _, flags = validate_example("interest", msgs(off_topic), ["aa"], PAGES)
-    assert "no-title-overlap" not in flags
 
 
 def test_short_answer_flag():
@@ -144,3 +136,55 @@ def test_scrub_small_number_carve_out_does_not_cover_magnitude_suffixes():
     ok = "You went back 3 times and it came up in 2 of 5 sessions. " * 4
     hard, _ = validate_example("recall", msgs(ok), ["aa"], PAGES, narratives=("You are house hunting.",))
     assert hard == []
+
+
+def flags(example_type, assistant, user="Which streaming guide should I read next?", **kwargs):
+    grounding = [] if example_type in ("honesty", "restraint") else ["aa"]
+    hard, found = validate_example(example_type, msgs(assistant, user), grounding, PAGES, **kwargs)
+    assert hard == []
+    return found
+
+
+def test_honesty_and_restraint_need_no_grounding():
+    assert flags("restraint", LONG, user="How does backpressure work?") == []
+    assert "no-grounding" not in validate_example("honesty", msgs(LONG), [], PAGES)[0]
+
+
+def test_old_example_types_still_need_grounding():
+    assert validate_example("interest", msgs(LONG), [], PAGES)[0] == ["no-grounding"]
+
+
+def test_time_relative_flags_everything_but_honesty():
+    assert "time-relative" in flags("advice", LONG, user="What should I read about streaming lately?")
+    assert "time-relative" in flags("decision", LONG + " These days you prefer guides.")
+    assert "time-relative" not in flags("honesty", "I can't see what you read today. " * 8,
+                                         user="What did I read today?")
+
+
+def test_completeness_claims_are_flagged():
+    assert "completeness-claim" in flags("advice", "Just two things on record: a guide. " * 6)
+    assert "completeness-claim" in flags("advice", LONG + " That's everything you looked at.")
+    assert "completeness-claim" not in flags("advice", LONG)
+
+
+def test_honesty_must_decline_and_may_be_short():
+    assert flags("honesty", "I can’t see your browsing, so check your history.",
+                 user="What did I read today?") == []
+    assert flags("honesty", "You read the Streaming Architecture Guide.",
+                 user="What did I read today?") == ["no-decline"]
+
+
+def test_restraint_flags_personal_details():
+    terms = ("docs.example.com", "Hampstead")
+    assert flags("restraint", LONG + " Handy for your Hampstead flat.", user="How do I bleed a radiator?",
+                 personal_terms=terms) == ["personal-detail"]
+    assert flags("restraint", LONG, user="How do I bleed a radiator?", personal_terms=terms) == []
+
+
+def test_personal_terms_take_domains_and_mid_sentence_names_only():
+    narrative = ("You keep coming back to flats in Hampstead and games on Chess.com. "
+                 "Lately the search has cooled. Across all of it, London stays the base.")
+    terms = personal_terms([page()], [narrative])
+    assert "docs.example.com" in terms
+    assert {"Hampstead", "Chess.com", "London"} <= set(terms)
+    assert "Lately" not in terms and "Across" not in terms and "You" not in terms
