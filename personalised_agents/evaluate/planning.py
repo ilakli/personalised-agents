@@ -1,5 +1,5 @@
 """What an `evaluate` run would do, without doing it: the arms, which
-answers are missing, which battles and recall checks are unjudged, what is
+answers are missing, which battles and yes/no checks are unjudged, what is
 already in flight, and the estimate. Shared by the evaluate CLI and
 `personalised-agents status`."""
 

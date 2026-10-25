@@ -287,7 +287,7 @@ def _evaluate(args: argparse.Namespace, config: Config, paths: EvalPaths) -> int
         print(f"Eval set {evalset.sha256[:12]}: {len(evalset.items)} questions.")
         for name, requests in plan.items():
             print(f"  generate {len(requests):>4} answers: {name}")
-        print(f"  judge    {len(battles):>4} battles + {len(checks)} recall checks ({e.judge_model})")
+        print(f"  judge    {len(battles):>4} battles + {len(checks)} yes/no checks ({e.judge_model})")
         print(f"Cost: ~${estimate.total:.2f} (Modal ~${estimate.modal_usd:.2f}, OpenAI "
               f"~${estimate.gpt_usd:.2f}, Claude ~${estimate.judge_usd:.2f}; an estimate)")
         destinations = []

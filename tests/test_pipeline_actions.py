@@ -41,3 +41,8 @@ def test_to_dict_carries_everything_the_tab_needs_and_a_cost_override():
         "cost": "~$4.00", "command": "uv run personalised-agents train",
     }
     assert ACTIONS["export"].to_dict()["cost"] == "free"
+
+
+def test_drafting_discloses_the_narratives_it_sends():
+    for action_id in ("evaluate-build", "evaluate-rebuild"):
+        assert "reviewed narratives" in ACTIONS[action_id].sends
