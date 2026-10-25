@@ -1,3 +1,4 @@
+import json
 import re
 from pathlib import Path
 
@@ -7,6 +8,7 @@ from personalised_agents.config import EvaluateConfig
 from personalised_agents.evaluate.arms import AdapterInfo, build_arms
 from personalised_agents.evaluate.judge import (
     DIMENSIONS,
+    JUDGE_SYSTEM,
     RUBRIC_VERSION,
     Battle,
     build_judge_batch,
@@ -31,6 +33,7 @@ ARMS3 = build_arms(EvaluateConfig(), cheatsheet="sheet", adapter=None)
 ARMS4 = build_arms(EvaluateConfig(), cheatsheet="sheet",
                    adapter=AdapterInfo("run-1", Path("/x"), "a" * 64))
 JUDGE = "claude-sonnet-5"
+BACKGROUND = "# Profile\nWorks with Vercel CLI tools; looked at flats in Highgate.\n\nOverall: Settling in."
 GOOD = '{"accurate": "1", "fits_you": "1", "helpful": "1", "overall": "1", "reason": "r"}'
 
 
@@ -72,7 +75,7 @@ def test_judge_requests_are_blind_and_carry_ground_truth():
     have = answers(ARMS4)
     battles = plan_battles(EVALSET, have, ARMS4)
     checks = plan_confab(EVALSET, have, ARMS4)
-    requests, meta = build_judge_batch(battles, checks, EVALSET, have, model=JUDGE)
+    requests, meta = build_judge_batch(battles, checks, EVALSET, have, model=JUDGE, background=BACKGROUND)
     assert len(requests) == len(battles) + len(checks)
     hidden = ["base", "finetuned", "cheatsheet", "gpt", "vllm", "modal", "openai", JUDGE]
     hidden += [arm.fingerprint for arm in ARMS4]
@@ -83,7 +86,7 @@ def test_judge_requests_are_blind_and_carry_ground_truth():
         assert request["params"]["model"] == JUDGE
     first = requests[0]["params"]["messages"][0]["content"]
     b0 = battles[0]
-    assert EVALSET.global_narrative in first
+    assert BACKGROUND in requests[0]["params"]["system"][0]["text"]
     assert "How should I plan a small garden?" in first
     assert "Composting basics" in first
     assert first.index(have[(b0.item, b0.first)]["text"]) < first.index(have[(b0.item, b0.second)]["text"])
@@ -135,7 +138,7 @@ def test_parse_confab():
 def test_invalid_verdicts_are_recorded_and_replanned():
     have = answers(ARMS3)
     battles = plan_battles(EVALSET, have, ARMS3)[:2]
-    _, meta = build_judge_batch(battles, [], EVALSET, have, model=JUDGE)
+    _, meta = build_judge_batch(battles, [], EVALSET, have, model=JUDGE, background=BACKGROUND)
     records = judgment_records({"b-00000": GOOD, "b-00001": '{"accurate": "1", "fits_you": '},
                                meta, now=lambda: "t")
     assert [r["invalid"] for r in records] == [False, True]
@@ -150,14 +153,14 @@ def test_invalid_verdicts_are_recorded_and_replanned():
 
 def test_missing_results_record_nothing():
     have = answers(ARMS3)
-    _, meta = build_judge_batch(plan_battles(EVALSET, have, ARMS3)[:1], [], EVALSET, have, model=JUDGE)
+    _, meta = build_judge_batch(plan_battles(EVALSET, have, ARMS3)[:1], [], EVALSET, have, model=JUDGE, background=BACKGROUND)
     assert judgment_records({}, meta, now=lambda: "t") == []
 
 
 def test_done_keys_ignore_other_judges_rubrics_and_evalsets():
     have = answers(ARMS3)
     checks = plan_confab(EVALSET, have, ARMS3)[:1]
-    _, meta = build_judge_batch([], checks, EVALSET, have, model=JUDGE)
+    _, meta = build_judge_batch([], checks, EVALSET, have, model=JUDGE, background=BACKGROUND)
     [record] = judgment_records({"c-00000": '{"claims_recall": true}'}, meta, now=lambda: "t")
     assert record["claims_recall"] is True
     assert done_keys([record], EVALSET.sha256, JUDGE) == (set(), {checks[0]})
@@ -184,5 +187,26 @@ def test_pending_keys_mirror_done_keys():
     have = answers(ARMS3)
     battles = plan_battles(EVALSET, have, ARMS3)[:2]
     checks = plan_confab(EVALSET, have, ARMS3)[:1]
-    _, meta = build_judge_batch(battles, checks, EVALSET, have, model=JUDGE)
+    _, meta = build_judge_batch(battles, checks, EVALSET, have, model=JUDGE, background=BACKGROUND)
     assert pending_keys(meta) == ({b.key() for b in battles}, set(checks))
+
+
+def test_battles_share_one_cached_background_and_confab_checks_get_none():
+    have = answers(ARMS3)
+    battles = plan_battles(EVALSET, have, ARMS3)
+    checks = plan_confab(EVALSET, have, ARMS3)
+    requests, _ = build_judge_batch(battles, checks, EVALSET, have, model=JUDGE, background=BACKGROUND)
+    system = requests[0]["params"]["system"]
+    assert system == [{"type": "text", "text": JUDGE_SYSTEM.format(background=BACKGROUND),
+                       "cache_control": {"type": "ephemeral"}}]
+    assert len({json.dumps(r["params"]["system"]) for r in requests[:len(battles)]}) == 1
+    assert "Personal details found in the background are true" in requests[0]["params"]["messages"][0]["content"]
+    assert "system" not in requests[len(battles)]["params"]
+
+
+def test_verdicts_from_the_blind_judge_are_judged_again():
+    have = answers(ARMS3)
+    battles = plan_battles(EVALSET, have, ARMS3)[:1]
+    _, meta = build_judge_batch(battles, [], EVALSET, have, model=JUDGE, background=BACKGROUND)
+    [record] = judgment_records({"b-00000": GOOD}, meta, now=lambda: "t")
+    assert done_keys([{**record, "rubric_version": 1}], EVALSET.sha256, JUDGE) == (set(), set())

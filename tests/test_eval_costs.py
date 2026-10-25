@@ -1,7 +1,7 @@
 import pytest
 
 from personalised_agents.config import EvaluateConfig
-from personalised_agents.evaluate.costs import estimate_drafting, estimate_run
+from personalised_agents.evaluate.costs import BACKGROUND_FACTOR, estimate_drafting, estimate_run
 
 CONFIG = EvaluateConfig()
 
@@ -22,3 +22,12 @@ def test_a_full_benchmark_estimate():
 
 def test_drafting_estimate():
     assert estimate_drafting(180, CONFIG) == pytest.approx(180 * (700 * 2 + 150 * 10) / 1e6 * 0.5)
+
+
+def test_the_judges_cached_background_is_priced_per_battle():
+    plain = estimate_run(vllm_answers=0, gpt_answers=0, battles=100, confab_checks=10, config=CONFIG)
+    with_background = estimate_run(vllm_answers=0, gpt_answers=0, battles=100, confab_checks=10,
+                                   config=CONFIG, background_tokens=6000)
+    extra = 100 * 6000 * BACKGROUND_FACTOR * 2 / 1e6 * 0.5
+    assert with_background.judge_usd == pytest.approx(plain.judge_usd + extra)
+    assert 0.1 < BACKGROUND_FACTOR < 1.25  # mostly cache reads, some writes

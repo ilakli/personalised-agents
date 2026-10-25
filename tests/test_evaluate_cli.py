@@ -232,7 +232,9 @@ def test_declining_the_run_sends_nothing(env, monkeypatch, capsys):
     monkeypatch.setattr("builtins.input", lambda prompt: "n")
     assert evaluate(env) == 0
     assert env.vllm.calls == [] and len(env.batch.submitted) == 1
-    assert "Nothing sent." in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "Nothing sent." in out
+    assert "Anthropic: questions, ground truth, answers and your profile and narratives (the judge's background)" in out
 
 
 def test_a_full_baseline_run_then_nothing_new(env, capsys):
@@ -400,8 +402,12 @@ def test_plan_run_counts_what_a_run_would_do(env):
     assert run.ctx.skipped["gpt"] == "OPENAI_API_KEY is not set"
     assert (len(run.battles), len(run.checks)) == (24, 4)
     assert run.has_work and run.estimate.total > 0
+    cheatsheet = next(arm for arm in run.ctx.arms if arm.name == "cheatsheet")
+    assert run.ctx.background and run.ctx.background in cheatsheet.system
     assert evaluate(env, "--yes") == 0
     assert not plan_run(config, paths, evalset, gpt_available=False).has_work
+    judge_batch = env.batch.submitted[-1]
+    assert run.ctx.background in judge_batch[0]["params"]["system"][0]["text"]
 
 
 def test_smoke_records_a_pass(env):

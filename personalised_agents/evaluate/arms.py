@@ -22,7 +22,7 @@ CHEATSHEET_FRAMING = """Background about the user:
 
 {background}
 
-Use this background naturally where it bears on the question; do not mention that it was provided."""
+Use this background only where it genuinely changes the answer. Never invent personal details, history or preferences beyond what it says; if the question depends on something it does not cover, say you don't know. Do not mention that it was provided."""
 
 THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL)
 
@@ -43,21 +43,32 @@ class Arm:
     fingerprint: str
 
 
+def background_text(
+    profile: str,
+    cluster_narratives: dict[int, str],
+    cluster_labels: dict[int, str],
+    global_narrative: str | None,
+) -> str:
+    """The same profile and reviewed narratives synthesis used, as one text:
+    the cheat-sheet arm's background and the judge's ground truth."""
+    parts = [profile.strip()] if profile.strip() else []
+    for cid in sorted(cluster_narratives):
+        parts.append(f"{cluster_labels.get(cid, f'Interest {cid}')}: {cluster_narratives[cid]}")
+    if global_narrative:
+        parts.append(f"Overall: {global_narrative}")
+    return "\n\n".join(parts)
+
+
 def cheatsheet_text(
     profile: str,
     cluster_narratives: dict[int, str],
     cluster_labels: dict[int, str],
     global_narrative: str | None,
 ) -> str:
-    """The same profile and reviewed narratives synthesis used, as one
-    system prompt: the control that tells "the weights learned me" apart
-    from "it was told about me"."""
-    parts = [profile.strip()] if profile.strip() else []
-    for cid in sorted(cluster_narratives):
-        parts.append(f"{cluster_labels.get(cid, f'Interest {cid}')}: {cluster_narratives[cid]}")
-    if global_narrative:
-        parts.append(f"Overall: {global_narrative}")
-    return CHEATSHEET_FRAMING.format(background="\n\n".join(parts))
+    """The background as one system prompt: the control that tells "the
+    weights learned me" apart from "it was told about me"."""
+    return CHEATSHEET_FRAMING.format(
+        background=background_text(profile, cluster_narratives, cluster_labels, global_narrative))
 
 
 def adapter_digest(path: Path) -> str:

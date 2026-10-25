@@ -26,7 +26,10 @@ After you approve:
 - **OpenAI** (only if `OPENAI_API_KEY` is set when you run `evaluate`)
   receives the eval questions, for the GPT comparison arm.
 - **Anthropic**, during `evaluate`, also receives the summaries of the pages
-  the questions are drawn from, and every arm's answers for judging.
+  the questions are drawn from, every arm's answers for judging, and the
+  same background the cheat sheet holds (your profile and reviewed
+  narratives), so the judge can tell a true personal detail from an
+  invented one.
 
 Your raw history, and any domain you veto, never leaves the machine. All
 personal artifacts live in `data/`, which is gitignored.

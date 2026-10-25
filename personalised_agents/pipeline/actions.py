@@ -71,7 +71,8 @@ ACTIONS: dict[str, Action] = {
                sends="two test questions (and your adapter, deleted after) → Modal",
                cost="a few cents", confirm_flag="--yes"),
         Action("evaluate-run", "Run the arena", ("evaluate",), keys=("anthropic",),
-               sends="questions, cheat sheet and adapter → Modal; questions → OpenAI; answers → Anthropic",
+               sends="questions, cheat sheet and adapter → Modal; questions → OpenAI; "
+                     "answers, your profile and narratives → Anthropic (judge)",
                cost="a few dollars", confirm_flag="--yes"),
         Action("synthesize", "Synthesize training examples", ("synthesize",), keys=("anthropic",),
                sends="page texts and your narratives → Anthropic", cost="a few dollars"),

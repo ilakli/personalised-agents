@@ -13,6 +13,7 @@ from personalised_agents.evaluate.arms import (
     AdapterInfo,
     Arm,
     build_arms,
+    background_text,
     cheatsheet_text,
     current_adapter,
 )
@@ -45,13 +46,14 @@ class Context:
     skipped: dict[str, str]
     excluded: set[str]
     contamination_note: str | None
+    background: str = ""  # what the cheat sheet tells the model; the judge's ground truth
 
 
 def load_context(config: Config, evalset: Evalset) -> Context:
     inputs = load_inputs(config.enrich.corpus_dir, config.enrich.decisions_path,
                          holdout_fraction=config.synthesize.holdout_fraction)
-    sheet = cheatsheet_text(inputs.profile, inputs.cluster_narratives, inputs.cluster_labels,
-                            inputs.global_narrative)
+    sources = (inputs.profile, inputs.cluster_narratives, inputs.cluster_labels, inputs.global_narrative)
+    sheet = cheatsheet_text(*sources)
     adapter, reason = current_adapter(config.train.models_path)
     arms = build_arms(config.evaluate, cheatsheet=sheet, adapter=adapter)
     skipped = {"finetuned": reason} if adapter is None else {}
@@ -64,7 +66,7 @@ def load_context(config: Config, evalset: Evalset) -> Context:
                                           config.evaluate.contamination_threshold)
         else:
             note = f"contamination check skipped: no train.jsonl for run {adapter.run_id}"
-    return Context(arms, adapter, skipped, excluded, note)
+    return Context(arms, adapter, skipped, excluded, note, background_text(*sources))
 
 
 @dataclass
@@ -109,6 +111,7 @@ def plan_run(config: Config, paths: EvalPaths, evalset: Evalset, *, gpt_availabl
                            done=done_battles | in_flight_battles)
     checks = plan_confab(evalset, projected, ctx.arms, done=done_checks | in_flight_checks)
     estimate = estimate_run(vllm_answers=vllm_count, gpt_answers=gpt_count,
-                            battles=len(battles), confab_checks=len(checks), config=e)
+                            battles=len(battles), confab_checks=len(checks), config=e,
+                            background_tokens=len(ctx.background) // 4)  # ~4 characters a token
     return RunPlan(evalset, ctx, answers, plan, battles, checks, pending_judge,
                    vllm_count, gpt_count, estimate)

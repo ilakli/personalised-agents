@@ -290,7 +290,8 @@ def _evaluate(args: argparse.Namespace, config: Config, paths: EvalPaths) -> int
         if run.gpt_count:
             destinations.append("OpenAI: questions")
         if battles or checks:
-            destinations.append("Anthropic: questions, ground truth and answers")
+            destinations.append("Anthropic: questions, ground truth, answers and your profile and "
+                                "narratives (the judge's background)")
         print("Sends to " + "; ".join(destinations) + ".")
         if run.pending_judge:
             print("Also collecting the Claude batch an interrupted run left pending "
@@ -341,7 +342,8 @@ def _judge(client, config: Config, paths: EvalPaths, evalset: Evalset, ctx: Cont
             checks = plan_confab(evalset, answers, ctx.arms, done=done_checks)
             if not battles and not checks:
                 return
-            requests, meta = build_judge_batch(battles, checks, evalset, answers, model=e.judge_model)
+            requests, meta = build_judge_batch(battles, checks, evalset, answers, model=e.judge_model,
+                                              background=ctx.background)
         else:
             requests, meta = [], pending
         texts, meta = run_batch(client, paths.state, "judge", requests, meta)

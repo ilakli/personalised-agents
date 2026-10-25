@@ -12,6 +12,7 @@ from personalised_agents.evaluate.arms import (
     AdapterInfo,
     adapter_digest,
     build_arms,
+    background_text,
     cheatsheet_text,
     current_adapter,
     messages_for,
@@ -43,7 +44,10 @@ def test_cheatsheet_holds_profile_labelled_narratives_global_and_framing():
     assert "# Profile\nReads widely." in text
     assert text.index("Gardening: Grows tomatoes.") < text.index("Cycling: Commutes by bike.")
     assert "Overall: Settling in." in text
-    assert text.endswith("do not mention that it was provided.")
+    assert text.endswith("Do not mention that it was provided.")
+    assert background_text("# Profile\nReads widely.", {1: "Commutes by bike.", 0: "Grows tomatoes."},
+                           {0: "Gardening", 1: "Cycling"}, "Settling in.") in text
+    assert "Never invent personal details" in text and "say you don't know" in text
 
 
 def test_arms_without_an_adapter():

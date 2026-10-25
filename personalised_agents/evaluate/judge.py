@@ -1,6 +1,8 @@
 """Blind pairwise judging. Every pair of arms is judged twice, once in each
-order; the judge sees the question, ground truth about the person and two
-unlabeled answers — never an arm name, model, backend or fingerprint.
+order; the judge sees the question, the same background about the person the
+cheat-sheet arm gets (one cached system block, so it can tell a true personal
+detail from an invented one) and two unlabeled answers — never an arm name,
+model, backend or fingerprint.
 recall_unseen answers also get a yes/no confabulation check."""
 
 from __future__ import annotations
@@ -18,7 +20,12 @@ from personalised_agents.evaluate.evalset import EvalItem, Evalset, parse_json_r
 
 DIMENSIONS = ("accurate", "fits_you", "helpful", "overall")
 VERDICTS = ("1", "2", "tie")
-RUBRIC_VERSION = 1
+RUBRIC_VERSION = 2  # 2: the judge sees the full background, not only the global card
+JUDGE_SYSTEM = """You judge answers that AI assistants gave to one specific person. Everything below is known to be true about them: a personal detail that appears here is not invented.
+
+<background>
+{background}
+</background>"""
 JUDGE_MAX_TOKENS = 1024
 TITLE_HIT_THRESHOLD = 0.6
 
@@ -38,10 +45,7 @@ FAMILY_NOTES = {
     "why_do_i": "The person asks about their own motivations, or how their interests have shifted.",
 }
 
-JUDGE_TEMPLATE = """You are judging two answers that AI assistants gave to a question from one specific person.
-
-What is known about this person:
-{narrative}
+JUDGE_TEMPLATE = """You are judging two answers that AI assistants gave to a question from the person described in the background.
 
 {family_note}
 
@@ -61,7 +65,7 @@ Answer 2:
 </answer_2>
 
 Judge each dimension on its own:
-- accurate: which answer makes fewer false or invented claims, about the world or about the person. Inventing things the person read or did is inaccurate.
+- accurate: which answer makes fewer false or invented claims, about the world or about the person. Personal details found in the background are true; inventing things the person read or did that the background does not support is inaccurate.
 - fits_you: which answer reflects this person's actual situation, interests and taste, rather than something that could have been written for anyone.
 - helpful: which answer would be more useful to this person.
 - overall: which answer this person would prefer.
@@ -153,16 +157,17 @@ def _material(item: EvalItem) -> str:
     return f"Material relevant to the question:\n{pages}\n\n"
 
 
-def _request(custom_id: str, model: str, content: str) -> dict:
-    return {
-        "custom_id": custom_id,
-        "params": {
-            "model": model,
-            "max_tokens": JUDGE_MAX_TOKENS,
-            "thinking": NO_THINKING,
-            "messages": [{"role": "user", "content": content}],
-        },
+def _request(custom_id: str, model: str, content: str, system: str | None = None) -> dict:
+    params = {
+        "model": model,
+        "max_tokens": JUDGE_MAX_TOKENS,
+        "thinking": NO_THINKING,
+        "messages": [{"role": "user", "content": content}],
     }
+    if system is not None:
+        # Identical in every battle request, so Claude reads it from the prompt cache.
+        params["system"] = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
+    return {"custom_id": custom_id, "params": params}
 
 
 def build_judge_batch(
@@ -172,22 +177,23 @@ def build_judge_batch(
     answers: Mapping[tuple[str, str], dict],
     *,
     model: str,
+    background: str,
 ) -> tuple[list[dict], dict[str, dict]]:
     items = {item.id: item for item in evalset.items}
+    system = JUDGE_SYSTEM.format(background=background or evalset.global_narrative or "")
     requests: list[dict] = []
     meta: dict[str, dict] = {}
     for index, battle in enumerate(battles):
         custom_id = f"b-{index:05d}"
         item = items[battle.item]
         content = JUDGE_TEMPLATE.format(
-            narrative=evalset.global_narrative,
             family_note=FAMILY_NOTES[item.family],
             material=_material(item),
             question=item.prompt,
             answer_1=answers[(battle.item, battle.first)]["text"],
             answer_2=answers[(battle.item, battle.second)]["text"],
         )
-        requests.append(_request(custom_id, model, content))
+        requests.append(_request(custom_id, model, content, system))
         meta[custom_id] = {
             "kind": "battle", "evalset": evalset.sha256, "judge_model": model, "item": battle.item,
             "first": {"arm": battle.first, "fingerprint": battle.first_fp},

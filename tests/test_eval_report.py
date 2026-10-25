@@ -5,7 +5,7 @@ import pytest
 
 from personalised_agents.config import EvaluateConfig
 from personalised_agents.evaluate.arms import AdapterInfo, build_arms
-from personalised_agents.evaluate.judge import DIMENSIONS
+from personalised_agents.evaluate.judge import DIMENSIONS, RUBRIC_VERSION
 from personalised_agents.evaluate.report import (
     ReportData,
     bootstrap,
@@ -39,7 +39,7 @@ def verdict(**dims):
 
 
 def rec(item, first, second, v, fp=FP):
-    return {"kind": "battle", "evalset": EVALSET.sha256, "judge_model": JUDGE, "rubric_version": 1,
+    return {"kind": "battle", "evalset": EVALSET.sha256, "judge_model": JUDGE, "rubric_version": RUBRIC_VERSION,
             "item": item, "first": {"arm": first, "fingerprint": fp[first]},
             "second": {"arm": second, "fingerprint": fp[second]},
             "verdict": v, "invalid": v is None}
@@ -158,7 +158,7 @@ def test_report_sections_and_summary():
     records = [r for i in range(12) for r in win(f"interest-{i:02d}", "finetuned", "base")]
     records += [r for i in range(12) for r in win(f"interest-{i:02d}", "cheatsheet", "base", dims=("fits_you",))]
     records.append({"kind": "confabulation", "evalset": EVALSET.sha256, "judge_model": JUDGE,
-                    "rubric_version": 1, "item": "recall_unseen-00", "arm": "base",
+                    "rubric_version": RUBRIC_VERSION, "item": "recall_unseen-00", "arm": "base",
                     "fingerprint": FP["base"], "claims_recall": True, "invalid": False})
     answers = {
         ("recall_seen-00", "base"): answer("recall_seen-00", "base", "You read Composting basics."),
