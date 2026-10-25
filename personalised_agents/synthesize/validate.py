@@ -38,7 +38,12 @@ DECLINE = re.compile(
     r"(?:see|access|view|tell|know|have|keep|track)\b|\bno (?:access|record|visibility)\b",
     re.IGNORECASE,
 )
-CAPITALISED = re.compile(r"[A-Z][\w'’.-]{3,}")
+MONTHS_AND_DAYS = frozenset(
+    "january february march april may june july august september october november december "
+    "monday tuesday wednesday thursday friday saturday sunday".split()
+)
+NAME_WORD = r"[A-Z][\w'’&-]*(?:\.[a-z]{2,}){0,2}"
+NAME_RUN = re.compile(rf"{NAME_WORD}(?:[ \t]+{NAME_WORD})*")
 
 
 def _normalize_url(url: str) -> str:
@@ -55,27 +60,37 @@ def _normalize_url(url: str) -> str:
     return normalized
 
 
-def personal_terms(pages: Sequence[PageRecord], narratives: Sequence[str]) -> tuple[str, ...]:
-    """What would make a general answer personal: the person's page domains,
-    and the names and places in their reviewed narratives (capitalised words
-    that do not start a sentence)."""
+def personal_terms(
+    pages: Sequence[PageRecord], narratives: Sequence[str], labels: Sequence[str] = ()
+) -> tuple[str, ...]:
+    """What would make a general answer personal: the person's page domains
+    (lowercase) and the names and places in their reviewed narratives - runs
+    of capitalised words that do not start a sentence, minus month and day
+    names and single words from their own topic labels (an answer about boots
+    may say "boots")."""
+    label_words = {w.lower() for label in labels for w in re.findall(r"[\w'’-]+", label)}
     terms = {p.domain.lower().removeprefix("www.") for p in pages if p.domain}
     for text in narratives:
-        for match in CAPITALISED.finditer(text):
+        for match in NAME_RUN.finditer(text):
             before = text[:match.start()].rstrip()
-            if before and before[-1] not in ".!?:\n\"“":
-                terms.add(match.group(0).rstrip(".,;:'’"))
+            if not before or before[-1] in ".!?:\n\"“":
+                continue
+            name = re.sub(r"['’]s$", "", match.group(0)).rstrip(".,;:'’")
+            if "." in name:
+                terms.add(name.lower())
+            elif " " in name or not (len(name) < 4 or name.lower() in MONTHS_AND_DAYS
+                                     or name.lower() in label_words):
+                terms.add(name)
     return tuple(sorted(terms))
 
 
 def _mentions(text: str, terms: Sequence[str]) -> bool:
-    lowered = text.lower()
+    """Domains match as whole domains (any case); names match as written."""
     for term in terms:
-        needle = term.lower()
-        if "." in needle:
-            if needle in lowered:
+        if "." in term:
+            if re.search(rf"(?<![\w.-]){re.escape(term)}\b", text, re.IGNORECASE):
                 return True
-        elif re.search(rf"\b{re.escape(needle)}\b", lowered):
+        elif re.search(rf"\b{re.escape(term)}\b", text):
             return True
     return False
 

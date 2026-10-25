@@ -186,5 +186,29 @@ def test_personal_terms_take_domains_and_mid_sentence_names_only():
                  "Lately the search has cooled. Across all of it, London stays the base.")
     terms = personal_terms([page()], [narrative])
     assert "docs.example.com" in terms
-    assert {"Hampstead", "Chess.com", "London"} <= set(terms)
+    assert {"Hampstead", "chess.com", "London"} <= set(terms)
     assert "Lately" not in terms and "Across" not in terms and "You" not in terms
+
+
+def test_restraint_answers_may_name_their_own_topic():
+    narrative = "You keep shopping for boots at Boots and designing in Figma near Hampstead Heath."
+    terms = personal_terms([], [narrative], labels=["Men's leather boots shopping", "Figma design work"])
+    assert "personal-detail" not in flags("restraint", "Clean the boots with a soft brush, then condition the leather.",
+                                          user="How do I care for leather boots?", personal_terms=terms)
+    assert "personal-detail" not in flags("restraint", "In Figma, auto layout lets frames resize with their content.",
+                                          user="How does auto layout work?", personal_terms=terms)
+    assert "personal-detail" in flags("restraint", "Pick some up at Boots near Hampstead Heath.",
+                                      user="Where do I buy plasters?", personal_terms=terms)
+
+
+def test_names_are_whole_capitalised_runs_without_calendar_words():
+    terms = personal_terms([], ["You looked at flats in Belsize Park in August, then Notting Hill."])
+    assert {"Belsize Park", "Notting Hill"} <= set(terms)
+    assert not {"Park", "Hill", "August"} & set(terms)
+
+
+def test_domains_match_whole_domains():
+    assert "personal-detail" not in flags("restraint", "You can stream it on netflix.com tonight.",
+                                          user="Where can I watch it?", personal_terms=("x.com",))
+    assert "personal-detail" in flags("restraint", "Post it on x.com for feedback.",
+                                      user="Where should I share it?", personal_terms=("x.com",))

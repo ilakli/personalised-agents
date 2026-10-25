@@ -93,7 +93,8 @@ def run(args: argparse.Namespace) -> int:
 
     pages_by_id = {p.page_id: p for p in bundle.pages}
     terms = personal_terms(bundle.pages, [*bundle.cluster_narratives.values(),
-                                          *([bundle.global_narrative] if bundle.global_narrative else [])])
+                                          *([bundle.global_narrative] if bundle.global_narrative else [])],
+                           labels=list(bundle.cluster_labels.values()))
     rejects_path.parent.mkdir(parents=True, exist_ok=True)
     candidates = []
     rejected = 0
