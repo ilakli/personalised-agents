@@ -91,7 +91,28 @@ def parse_json_reply(text: str) -> object:
     try:
         return json.loads(cleaned)
     except json.JSONDecodeError as error:
-        raise ValueError(f"not valid JSON: {error}") from error
+        found = _trailing_object(cleaned)
+        if found is None:
+            raise ValueError(f"not valid JSON: {error}") from error
+        return found
+
+
+def _trailing_object(text: str) -> dict | None:
+    """The JSON object that ends a reply after some prose: the judge sometimes
+    reasons first and gives its verdict last."""
+    tail = text.rstrip().removesuffix("```").rstrip()
+    decoder = json.JSONDecoder()
+    start = tail.rfind("{")
+    while start != -1:
+        try:
+            value, end = decoder.raw_decode(tail, start)
+        except json.JSONDecodeError:
+            pass
+        else:
+            if end == len(tail) and isinstance(value, dict):
+                return value
+        start = tail.rfind("{", 0, start)
+    return None
 
 
 def _page_lines(page: PageRecord) -> str:

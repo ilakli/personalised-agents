@@ -91,6 +91,13 @@ def test_parse_json_reply_strips_fences():
     assert parse_json_reply('```\n{"a": 1}\n```') == {"a": 1}
 
 
+def test_parse_json_reply_takes_the_object_that_ends_a_reasoned_reply():
+    assert parse_json_reply('Some reasoning first.\n{"a": 1}') == {"a": 1}
+    assert parse_json_reply('Reasoning {with braces}.\n```json\n{"a": {"b": 2}}\n```') == {"a": {"b": 2}}
+    with pytest.raises(ValueError):
+        parse_json_reply('Reasoning, then a cut-off {"a": 1')
+
+
 def test_draft_round_trips_tricky_prompts_and_numeric_page_ids(tmp_path):
     odd = page("https://docs.example.com/odd", "Odd: title # with\nnewline", "S")
     inputs = make_inputs(heldout_pages=(HELD, odd), cluster_labels={0: "Gardening"})

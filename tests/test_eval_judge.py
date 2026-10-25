@@ -102,6 +102,9 @@ def test_judge_requests_are_blind_and_carry_ground_truth():
     GOOD,
     '{"accurate": 1, "fits_you": 2, "helpful": "Tie", "overall": " 1 ", "extra": true}',
     '```json\n{"accurate": "1", "fits_you": "1", "helpful": "1", "overall": "1"}\n```',
+    # Real judge replies (11% of a run) reasoned first, then gave the verdict.
+    'Looking at the material, there is a page {about a flat} the answers ignore.\n\n'
+    '{"accurate": "1", "fits_you": "1", "helpful": "1", "overall": "1", "reason": "Answer 2 invents claims."}',
 ])
 def test_parse_verdict_accepts_loose_but_valid_replies(reply):
     verdict = parse_verdict(reply)
