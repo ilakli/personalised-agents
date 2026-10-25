@@ -46,6 +46,14 @@ def test_parse_reply_accepts_clean_and_fenced_json():
     assert parse_intent_reply("```json\n" + json.dumps(payload) + "\n```") == payload
 
 
+def test_parse_reply_shortens_a_full_date_since_to_its_month():
+    # A real global-card reply: the right month, written as a full date.
+    payload = {"active": True, "since": "2025-04-26", "stage": "maintaining", "narrative": "N [t].", "evidence_tags": ["t"]}
+    assert parse_intent_reply(json.dumps(payload))["since"] == "2025-04"
+    payload["since"] = "March 2026"  # anything else is left for the validator to reject
+    assert parse_intent_reply(json.dumps(payload))["since"] == "March 2026"
+
+
 @pytest.mark.parametrize("junk", ["nope", "[]", '{"narrative": "x"}', '{"active": true, "since": "s", "stage": "s", "narrative": "n"}'])
 def test_parse_reply_rejects_junk(junk):
     with pytest.raises(ValueError):

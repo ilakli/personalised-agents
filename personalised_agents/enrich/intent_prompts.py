@@ -5,6 +5,7 @@ tested — change the tests when you change the prompts."""
 from __future__ import annotations
 
 import json
+import re
 from typing import Sequence
 
 from personalised_agents.claude_batch import NO_THINKING
@@ -119,4 +120,8 @@ def parse_intent_reply(text: str) -> dict:
     missing = [key for key in REQUIRED_KEYS if key not in payload]
     if missing:
         raise ValueError(f"missing keys: {', '.join(missing)}")
-    return {key: payload[key] for key in REQUIRED_KEYS}
+    fields = {key: payload[key] for key in REQUIRED_KEYS}
+    # Models sometimes write the month as a full date ("2025-04-26"); keep the month.
+    if isinstance(fields["since"], str):
+        fields["since"] = re.sub(r"^(\d{4}-\d{2})-\d{2}\b.*$", r"\1", fields["since"].strip())
+    return fields
