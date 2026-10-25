@@ -233,6 +233,13 @@ def test_gen_request_to_dict():
     assert request("k", "Q").to_dict() == {"key": "k", "messages": [{"role": "user", "content": "Q"}], "seed": 1}
 
 
+def test_modal_image_uses_the_native_sampler():
+    # FlashInfer's sampler JIT-compiles a CUDA kernel at warmup and needs nvcc,
+    # which the slim image lacks: vLLM failed with "Could not find nvcc".
+    source = (PACKAGE / "evaluate" / "modal_app.py").read_text(encoding="utf-8")
+    assert '"VLLM_USE_FLASHINFER_SAMPLER": "0"' in source
+
+
 def test_modal_app_keeps_runtime_annotations():
     # modal.parameter() reads its type from the runtime annotation; postponed
     # (string) annotations make Modal fail at import with "No class parameter

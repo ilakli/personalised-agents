@@ -29,7 +29,9 @@ adapters = modal.Volume.from_name(ADAPTER_VOLUME, create_if_missing=True)
 image = (
     modal.Image.debian_slim(python_version="3.12")
     .uv_pip_install(f"vllm=={VLLM_VERSION}")
-    .env({"HF_XET_HIGH_PERFORMANCE": "1"})
+    # The native sampler: FlashInfer's JIT-compiles a kernel and needs nvcc,
+    # which this slim image does not have.
+    .env({"HF_XET_HIGH_PERFORMANCE": "1", "VLLM_USE_FLASHINFER_SAMPLER": "0"})
     .add_local_python_source("personalised_agents")
 )
 
