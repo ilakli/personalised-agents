@@ -252,6 +252,7 @@ def test_a_full_baseline_run_then_nothing_new(env, capsys):
     judgments = read_records(env.eval / "judgments.jsonl")
     assert sum(r["kind"] == "battle" for r in judgments) == 16
     assert sum(r["kind"] == "confabulation" for r in judgments) == 4
+    assert sum(r["kind"] == "restraint" for r in judgments) == 4
     report = (env.eval / "report.md").read_text(encoding="utf-8")
     assert "## Leaderboard" in report and "Pre-training check: WARNING" in report
     assert evaluate(env, "--yes") == 0
@@ -403,7 +404,7 @@ def test_plan_run_counts_what_a_run_would_do(env):
     assert set(run.plan) == {"base", "cheatsheet"}
     assert (run.vllm_count, run.gpt_count) == (16, 0)
     assert run.ctx.skipped["gpt"] == "OPENAI_API_KEY is not set"
-    assert (len(run.battles), len(run.checks)) == (16, 4)
+    assert (len(run.battles), len(run.checks)) == (16, 8)
     assert run.has_work and run.estimate.total > 0
     cheatsheet = next(arm for arm in run.ctx.arms if arm.name == "cheatsheet")
     assert run.ctx.background and run.ctx.background in cheatsheet.system

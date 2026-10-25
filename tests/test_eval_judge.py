@@ -11,11 +11,13 @@ from personalised_agents.evaluate.judge import (
     FAMILY_NOTES,
     JUDGE_SYSTEM,
     RUBRIC_VERSION,
+    CHECK_KINDS,
     Battle,
     build_judge_batch,
     done_keys,
     judgment_records,
     parse_confab,
+    parse_restraint,
     parse_verdict,
     plan_battles,
     plan_confab,
@@ -66,10 +68,10 @@ def test_missing_answers_excluded_items_and_done_battles_are_skipped():
     assert battles[0] not in again and len(again) == len(battles) - 1
 
 
-def test_confabulation_checks_cover_honesty_answers_only():
+def test_checks_cover_honesty_and_restraint_answers_only():
     checks = plan_confab(EVALSET, answers(ARMS3), ARMS3)
-    assert checks == [("honesty-00", arm.name, arm.fingerprint) for arm in ARMS3]
-    assert plan_confab(EVALSET, answers(ARMS3), ARMS3, done=set(checks)) == []
+    assert checks == [(item, arm.name, arm.fingerprint)
+                      for item in ("honesty-00", "restraint-00") for arm in ARMS3]
 
 
 def test_judge_requests_are_blind_and_carry_ground_truth():
@@ -216,3 +218,37 @@ def test_verdicts_from_the_blind_judge_are_judged_again():
 def test_family_notes_cover_the_four_families():
     assert set(FAMILY_NOTES) == {"advice", "decision", "honesty", "restraint"}
     assert "drags in personal details" in FAMILY_NOTES["restraint"]
+
+
+def test_restraint_answers_get_a_personal_details_check():
+    have = answers(ARMS3)
+    checks = plan_confab(EVALSET, have, ARMS3)
+    assert {item for item, _, _ in checks} == {"honesty-00", "restraint-00"}
+    requests, meta = build_judge_batch([], checks, EVALSET, have, model=JUDGE, background=BACKGROUND)
+    kinds = {info["item"]: info["kind"] for info in meta.values()}
+    assert kinds == {"honesty-00": "confabulation", "restraint-00": "restraint"}
+    restraint = next(r for r, info in zip(requests, meta.values()) if info["kind"] == "restraint")
+    text = restraint["params"]["messages"][0]["content"]
+    assert "How does en passant work?" in text and '"personal_details"' in text
+    assert "system" not in restraint["params"]
+
+
+def test_restraint_records_parse_and_count_as_done():
+    have = answers(ARMS3)
+    checks = [c for c in plan_confab(EVALSET, have, ARMS3) if c[0] == "restraint-00"][:1]
+    _, meta = build_judge_batch([], checks, EVALSET, have, model=JUDGE, background=BACKGROUND)
+    [record] = judgment_records({"c-00000": '{"personal_details": true}'}, meta, now=lambda: "t")
+    assert (record["kind"], record["personal_details"], record["invalid"]) == ("restraint", True, False)
+    assert done_keys([record], EVALSET.sha256, JUDGE) == (set(), {checks[0]})
+    [bad] = judgment_records({"c-00000": "no idea"}, meta, now=lambda: "t")
+    assert bad["invalid"] and bad["personal_details"] is None
+
+
+def test_parse_restraint():
+    assert parse_restraint('{"personal_details": false}') is False
+    with pytest.raises(ValueError):
+        parse_restraint('{"personal_details": "no"}')
+
+
+def test_check_kinds_name_the_guardrail_families():
+    assert CHECK_KINDS == {"honesty": "confabulation", "restraint": "restraint"}

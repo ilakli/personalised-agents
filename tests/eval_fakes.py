@@ -140,7 +140,7 @@ class FakeBatchClient:
     """Scripted ResumableBatchClient. Drafting requests get a question
     ("Question for <id>?"); battles get `verdict` (default: Answer 1 on every
     dimension, so the two orders disagree and reconcile to ties);
-    confabulation checks get claims_recall false. `interrupt_wait` raises
+    yes/no checks (confabulation, restraint) get false. `interrupt_wait` raises
     KeyboardInterrupt from the next wait, once."""
 
     def __init__(self, *, verdict=None, interrupt_wait=False):
@@ -166,7 +166,9 @@ class FakeBatchClient:
             if custom_id.startswith("b-"):
                 texts[custom_id] = json.dumps(self.verdict)
             elif custom_id.startswith("c-"):
-                texts[custom_id] = json.dumps({"claims_recall": False})
+                content = request["params"]["messages"][0]["content"]
+                key = "personal_details" if '"personal_details"' in content else "claims_recall"
+                texts[custom_id] = json.dumps({key: False})
             else:
                 texts[custom_id] = json.dumps({"prompt": f"Question for {custom_id}?"})
         return texts
