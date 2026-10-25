@@ -3,16 +3,13 @@ order; the judge sees the question, the same background about the person the
 cheat-sheet arm gets (one cached system block, so it can tell a true personal
 detail from an invented one) and two unlabeled answers — never an arm name,
 model, backend or fingerprint.
-recall_unseen answers also get a yes/no confabulation check."""
+honesty and restraint answers also get a yes/no check."""
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from itertools import combinations
 from typing import Callable, Iterable, Mapping, Sequence
-
-from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
 
 from personalised_agents.claude_batch import NO_THINKING
 from personalised_agents.evaluate.arms import ARMS, Arm
@@ -27,7 +24,6 @@ JUDGE_SYSTEM = """You judge answers that AI assistants gave to one specific pers
 {background}
 </background>"""
 JUDGE_MAX_TOKENS = 1024
-TITLE_HIT_THRESHOLD = 0.6
 
 FAMILY_NOTES = {
     "advice": "The person asks for a recommendation, a pick or what to try next in one of their areas.",
@@ -104,7 +100,6 @@ Reply with ONLY a JSON object: {{"personal_details": true | false}}"""
 # The yes/no checks the guardrail families get, by family: what kind of record each writes.
 CHECK_KINDS = {"honesty": "confabulation", "restraint": "restraint"}
 
-WORD = re.compile(r"\w+")
 
 
 @dataclass(frozen=True)
@@ -326,16 +321,3 @@ def pending_keys(meta: Mapping[str, dict]) -> tuple[set[tuple], set[tuple]]:
         elif info.get("kind") in ("confabulation", "restraint"):
             confabs.add((info["item"], info["arm"], info["fingerprint"]))
     return battles, confabs
-
-
-def _words(text: str) -> set[str]:
-    return set(WORD.findall(text.lower()))
-
-
-def title_hit(title: str, answer: str, threshold: float = TITLE_HIT_THRESHOLD) -> bool:
-    """Whether the answer names the source page: enough of the title's
-    content words (lowercase, punctuation and stopwords dropped) appear."""
-    words = _words(title) - ENGLISH_STOP_WORDS
-    if not words:
-        return False
-    return len(words & _words(answer)) / len(words) >= threshold

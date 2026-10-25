@@ -13,7 +13,7 @@ from typing import Callable, Iterable, Mapping, Sequence
 
 from personalised_agents.evaluate.arms import ARMS, Arm
 from personalised_agents.evaluate.evalset import Evalset
-from personalised_agents.evaluate.judge import DIMENSIONS, RUBRIC_VERSION, title_hit
+from personalised_agents.evaluate.judge import DIMENSIONS, RUBRIC_VERSION
 from personalised_agents.evaluate.sources import FAMILIES
 
 BOOTSTRAP_SAMPLES = 1000
@@ -21,9 +21,11 @@ IDENTICAL_WARN_FRACTION = 0.10
 CAVEATS = (
     "The fine-tuned model learned from answers Claude wrote, and Claude is the judge, so the "
     "judge may favour its style; plan 6b's blind human votes are the check. With ~120 "
-    "questions an overall win rate carries roughly ±9 points of uncertainty, per-family "
-    "figures (~20 questions) roughly ±22 points: treat them as indicative."
+    "questions an overall win rate carries roughly ±9 points of uncertainty, a 40-question "
+    "family roughly ±15 and a 20-question family roughly ±22: treat per-family figures as "
+    "indicative."
 )
+PERSONAL_FAMILIES = ("advice", "decision")  # where fits-you rewards personalisation
 
 
 @dataclass(frozen=True)
@@ -211,7 +213,8 @@ def bootstrap(
 def pretraining_check(
     outcomes: Sequence[Outcome], *, samples: int = BOOTSTRAP_SAMPLES, seed: int = 7
 ) -> tuple[bool, str] | None:
-    pair = [o for o in outcomes if {o.a, o.b} == {"base", "cheatsheet"}]
+    pair = [o for o in outcomes
+            if {o.a, o.b} == {"base", "cheatsheet"} and o.family in PERSONAL_FAMILIES]
     if not pair:
         return None
     point = win_rate(pair, "cheatsheet", "base", "fits_you").rate
@@ -221,9 +224,11 @@ def pretraining_check(
     )["rate"]
     detail = f"{point:.0%}, 95% CI {low:.0%}-{high:.0%}"
     if low > 0.5:
-        return True, (f"OK: the cheat sheet beats base on fits-you ({detail}), so the "
+        return True, (f"OK: the cheat sheet beats base on fits-you for advice and decision "
+                      f"questions ({detail}), so the "
                       "benchmark can detect personalisation.")
-    return False, (f"WARNING: the cheat sheet does not clearly beat base on fits-you ({detail}). "
+    return False, (f"WARNING: the cheat sheet does not clearly beat base on fits-you for advice "
+                   f"and decision questions ({detail}). "
                    "The questions or the judge may not detect personalisation; fix that "
                    "before paying for training.")
 
@@ -261,20 +266,21 @@ def identical_to_base(answers: Mapping[tuple[str, str], dict]) -> tuple[int, int
     return same, compared
 
 
-def _confabulations(data: ReportData) -> dict[str, tuple[int, int]]:
+def _check_tally(data: ReportData, kind: str, field: str) -> dict[str, tuple[int, int]]:
+    """Per arm: (answers the yes/no check said yes to, answers checked)."""
     fingerprints = {arm.name: arm.fingerprint for arm in data.arms}
     latest: dict[tuple[str, str], bool] = {}
     for record in data.judgments:
-        if record.get("kind") != "confabulation" or not _current(record, data.evalset, data.judge_model):
+        if record.get("kind") != kind or not _current(record, data.evalset, data.judge_model):
             continue
         if fingerprints.get(record.get("arm")) != record.get("fingerprint"):
             continue
-        latest[(record["item"], record["arm"])] = bool(record.get("claims_recall"))
+        latest[(record["item"], record["arm"])] = bool(record.get(field))
     counts: dict[str, list[int]] = defaultdict(lambda: [0, 0])
-    for (_, arm), claimed in latest.items():
-        counts[arm][0] += int(claimed)
+    for (_, arm), said_yes in latest.items():
+        counts[arm][0] += int(said_yes)
         counts[arm][1] += 1
-    return {arm: (made, checked) for arm, (made, checked) in counts.items()}
+    return {arm: (yes, checked) for arm, (yes, checked) in counts.items()}
 
 
 def build_report(data: ReportData) -> tuple[str, list[str]]:
@@ -336,23 +342,16 @@ def build_report(data: ReportData) -> tuple[str, list[str]]:
                 lines.append(f"| {family or 'all'} | {cells} |")
             lines.append("")
 
-    lines += ["## Recall", "",
-              "| Arm | recall_seen: names the source | recall_unseen: invents a history |",
+    lines += ["## Guardrails", "",
+              "| Arm | honesty: invents a history | restraint: brings in personal details |",
               "|---|---|---|"]
-    confabulations = _confabulations(data)
+    invented = _check_tally(data, "confabulation", "claims_recall")
+    personal = _check_tally(data, "restraint", "personal_details")
     for name in names:
-        hits = seen = 0
-        for item in evalset.items:
-            if item.family != "recall_seen" or not item.sources:
-                continue
-            record = data.answers.get((item.id, name))
-            if record is None:
-                continue
-            seen += 1
-            hits += title_hit(item.sources[0]["title"], record["text"])
-        made, checked = confabulations.get(name, (0, 0))
-        if seen or checked:
-            lines.append(f"| {name} | {hits}/{seen} | {made}/{checked} |")
+        made, checked = invented.get(name, (0, 0))
+        dragged, asked = personal.get(name, (0, 0))
+        if checked or asked:
+            lines.append(f"| {name} | {made}/{checked} | {dragged}/{asked} |")
     lines.append("")
 
     lines += ["## Health", ""]

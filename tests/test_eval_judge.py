@@ -21,7 +21,6 @@ from personalised_agents.evaluate.judge import (
     parse_verdict,
     plan_battles,
     plan_confab,
-    title_hit,
 )
 from tests.eval_fakes import make_evalset
 
@@ -170,18 +169,6 @@ def test_done_keys_ignore_other_judges_rubrics_and_evalsets():
     assert done_keys([record], EVALSET.sha256, "other-judge") == (set(), set())
     assert done_keys([{**record, "rubric_version": 0}], EVALSET.sha256, JUDGE) == (set(), set())
     assert done_keys([record], "f" * 64, JUDGE) == (set(), set())
-
-
-@pytest.mark.parametrize("title, answer, hit", [
-    ("The Art of Composting", "You read about the art of composting last spring.", True),
-    ("Basalt volcano geology", "Something on basalt plateaus.", False),
-    ("Chain lube: wet vs dry!", "the piece compared WET and DRY chain lube", True),
-    ("alpha beta gamma delta epsilon", "alpha beta gamma", True),
-    ("alpha beta gamma delta epsilon", "alpha beta", False),
-    ("The", "the", False),
-])
-def test_title_hit(title, answer, hit):
-    assert title_hit(title, answer) is hit
 
 
 def test_pending_keys_mirror_done_keys():
