@@ -3,6 +3,7 @@ import pytest
 from personalised_agents.config import (
     MissingSecretError,
     load_config,
+    load_env_file,
     require_env,
 )
 
@@ -52,4 +53,38 @@ def test_require_env_raises_when_missing(monkeypatch):
 def test_require_env_raises_when_empty(monkeypatch):
     monkeypatch.setenv("EXAMPLE_KEY", "   ")
     with pytest.raises(MissingSecretError):
+        require_env("EXAMPLE_KEY")
+
+
+def test_load_env_file_fills_only_names_the_shell_left_unset(tmp_path):
+    path = tmp_path / ".env"
+    path.write_text(
+        "# keys\n"
+        "\n"
+        "ANTHROPIC_API_KEY=sk-ant-from-file\n"
+        'export TOGETHER_API_KEY="tg-quoted"\n'
+        "OPENAI_API_KEY='sk-single'\n"
+        "FROM_SHELL=from-file\n"
+        "BLANK_IN_SHELL=from-file\n"
+        "not a line\n",
+        encoding="utf-8",
+    )
+    environ = {"FROM_SHELL": "from-shell", "BLANK_IN_SHELL": ""}
+    load_env_file(path, environ)
+    assert environ == {
+        "FROM_SHELL": "from-shell", "BLANK_IN_SHELL": "from-file",
+        "ANTHROPIC_API_KEY": "sk-ant-from-file", "TOGETHER_API_KEY": "tg-quoted",
+        "OPENAI_API_KEY": "sk-single",
+    }
+
+
+def test_load_env_file_without_a_file_does_nothing(tmp_path):
+    environ = {}
+    load_env_file(tmp_path / ".env", environ)
+    assert environ == {}
+
+
+def test_a_missing_secret_mentions_dot_env(monkeypatch):
+    monkeypatch.delenv("EXAMPLE_KEY", raising=False)
+    with pytest.raises(MissingSecretError, match=r"\.env"):
         require_env("EXAMPLE_KEY")

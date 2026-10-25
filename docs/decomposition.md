@@ -10,7 +10,7 @@ second one.
 
 | Module | Owns |
 |---|---|
-| `config.py` | `config.yaml` → one frozen dataclass per stage; `require_env` for secrets |
+| `config.py` | `config.yaml` → one frozen dataclass per stage; `require_env` for secrets; `load_env_file` for the git-ignored `.env` |
 | `cli.py` | the `personalised-agents` dispatcher; each stage registers `add_parser` |
 | `claude_batch.py` | the only Anthropic seam: `AnthropicBatchClient` (`submit` / `wait` / `run`), `NO_THINKING` |
 | `together_client.py` | the only Together seam: `TogetherFineTuneClient` |

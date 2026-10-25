@@ -107,6 +107,12 @@ Back in Stage 2, with your domains reviewed:
     export ANTHROPIC_API_KEY=...   # summaries use claude-haiku-4-5 via the Batches API
     uv run personalised-agents enrich --confirmed
 
+Rather than exporting keys in every terminal, you can put them in a `.env`
+file at the repo root, one `NAME=value` per line (`ANTHROPIC_API_KEY=...`,
+`TOGETHER_API_KEY=...`, `OPENAI_API_KEY=...`). It is git-ignored, every
+command loads it at start, and a value set in your shell wins. Keep it
+private: `chmod 600 .env`.
+
 Only explicitly kept domains are fetched. Output lands in `data/corpus/`
 (page texts + summaries, interest clusters and trends in `profile.md`,
 session trails in `trails.jsonl`). Cost: roughly single-digit dollars for

@@ -5,6 +5,8 @@ data/
 *.sqlite
 *.sqlite3
 *History*
+# API keys (loaded at start by the CLI; see README).
+.env
 .venv/
 __pycache__/
 *.pyc

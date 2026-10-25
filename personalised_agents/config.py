@@ -6,7 +6,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field, fields
 from pathlib import Path
-from typing import Any
+from typing import Any, MutableMapping
 
 import yaml
 
@@ -168,11 +168,31 @@ def load_config(path: str | Path = "config.yaml") -> Config:
     )
 
 
+def load_env_file(path: str | Path = ".env", environ: MutableMapping[str, str] | None = None) -> None:
+    """Fill names the shell left unset (or blank) from a git-ignored `.env` of
+    NAME=value lines; `export ` and surrounding quotes are allowed. A value
+    already set in the shell always wins. Values are never printed."""
+    environ = os.environ if environ is None else environ
+    path = Path(path)
+    if not path.is_file():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        name, value = line.removeprefix("export ").split("=", 1)
+        name, value = name.strip(), value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        if name and not environ.get(name, "").strip():
+            environ[name] = value
+
+
 def require_env(name: str) -> str:
     value = os.environ.get(name, "")
     if not value.strip():
         raise MissingSecretError(
-            f"{name} is not set. Export it in your shell; "
+            f"{name} is not set. Export it in your shell or add it to .env; "
             "secrets are never read from config.yaml."
         )
     return value

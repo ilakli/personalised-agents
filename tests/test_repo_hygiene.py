@@ -9,7 +9,7 @@ def test_gitignore_covers_personal_data():
         for line in (REPO / ".gitignore").read_text().splitlines()
         if line.strip() and not line.startswith("#")
     }
-    for required in ("data/", "*.jsonl", "*.db", "*History*"):
+    for required in ("data/", "*.jsonl", "*.db", "*History*", ".env"):
         assert required in patterns, f"missing .gitignore rule: {required}"
 
 

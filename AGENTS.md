@@ -10,4 +10,4 @@ Tests — run both before committing:
 - `uv run pytest -q`
 - `cd web && npm test`
 
-Never commit anything from `data/` or any `*.jsonl` file; tests build their data in temporary directories with `docs.example.com` URLs. Secrets come from the environment only.
+Never commit anything from `data/` or any `*.jsonl` file; tests build their data in temporary directories with `docs.example.com` URLs. Secrets come from the environment only — the shell, or the git-ignored `.env` that every command loads at start; never commit it.

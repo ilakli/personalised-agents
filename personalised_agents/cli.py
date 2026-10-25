@@ -6,6 +6,7 @@ import argparse
 import sys
 
 from personalised_agents import __version__
+from personalised_agents.config import load_env_file
 from personalised_agents.curate import cli as curate_cli
 from personalised_agents.enrich import cli as enrich_cli
 from personalised_agents.evaluate import cli as evaluate_cli
@@ -35,6 +36,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    load_env_file(".env")  # keys from the git-ignored .env; the shell's own values win
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.command is None:

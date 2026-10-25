@@ -63,8 +63,9 @@ data/eval/{draft.yaml,draft.manifest.json,evalset.json,answers.jsonl,
   directories with `docs.example.com` URLs.
 - Nothing leaves the machine before the user approves it. README's
   "What leaves your machine" lists every recipient; add any new one there.
-- Secrets come from the environment (or the app's memory) only — never a
-  file in this repo, never a log line.
+- Secrets come from the environment only: the shell, the git-ignored `.env`
+  that `cli.main` loads at start (a value set in the shell wins), or the
+  app's memory — never a committed file, never `config.yaml`, never a log line.
 
 **Money**
 - Every paid step prints an estimate and waits for confirmation; `--yes`
