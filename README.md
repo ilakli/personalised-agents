@@ -152,14 +152,19 @@ Every candidate is grounded in your corpus and checked by a validator —
 anything referencing pages you never visited is rejected outright. Doubtful
 candidates get flags; review them in the **examples** tab of
 `personalised-agents curate` (`k` keep · `e` edit · `r` reject-with-reason).
-The mix is interest 30% / recall 25% / curation 20% / absorption 15% /
-self-model 10% ("why do I keep reading about X?", answered from your reviewed
-narratives), plus about 10% generic instruction data (databricks-dolly-15k)
-to protect general ability. ~10% of your corpus is held out for evaluation
-and never used in training examples. Each grounded example sees only the
-narratives for the clusters its pages belong to, verbatim; re-running
-synthesize after adopting intent regenerates the examples, so expect a fresh
-review pass in the examples tab.
+The model is a "knows you" model: it gives advice that fits you and acts as a
+thinking partner for your decisions. Examples come in four types — **advice**
+40% (a pick, a ranking, what to try next), **decision** 40% (weighing or
+planning something in your situation), **honesty** 10% (questions only a live
+record could answer, which the assistant declines rather than invents) and
+**restraint** 10% (general questions it answers without dragging your life
+in) — plus about 10% generic instruction data (databricks-dolly-15k) to
+protect general ability. Each example is built from one topic: pages from a
+single cluster, that cluster's reviewed narrative and your global card. The
+assistant has no clock — it knows you up to the month of your last visit and
+never says "recently". ~10% of your corpus is held out for evaluation and
+never used in training examples. Re-running synthesize regenerates the
+examples, so expect a fresh review pass in the examples tab.
 
 Then produce the final artifacts:
 
@@ -192,7 +197,9 @@ everything uploaded is deleted from Together.
     --yes           # skip the confirmation prompt
 
 Stage 5 — evaluate: an arena of four arms on a frozen set of ~120 questions
-drawn from pages held out of training. **base** (Qwen3.5-4B), **finetuned**
+in the same four families — advice (40), decision (40), honesty (20) and
+restraint (20) — drafted from pages held out of training (restraint from your
+topic labels only). **base** (Qwen3.5-4B), **finetuned**
 (base + your adapter), **cheatsheet** (base with your profile and narratives
 in its prompt — the control: does the fine-tune beat simply being told about
 you?) and **gpt** (OpenAI, for a frontier reference). Claude judges every pair

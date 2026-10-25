@@ -69,3 +69,10 @@ def test_readme_documents_status_and_the_pipeline_tab():
     readme = (REPO / "README.md").read_text()
     assert "uv run personalised-agents status" in readme
     assert "pipeline tab" in readme
+
+
+def test_readme_describes_the_four_knows_you_task_types():
+    readme = (REPO / "README.md").read_text()
+    for word in ("advice", "decision", "honesty", "restraint"):
+        assert word in readme
+    assert "interest 30% / recall 25%" not in readme

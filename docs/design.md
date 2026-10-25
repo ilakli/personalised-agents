@@ -13,6 +13,14 @@ the base model told about the person (the cheat sheet), and a frontier
 model. Anyone can run it on their own history; no personal data ever
 enters the repo.
 
+The model is a **"knows you" model**: it holds stable knowledge of the person
+(taste, priorities, situation, how their interests shift) and uses it for
+advice that fits them and as a thinking partner for their decisions. Training
+examples and eval questions share four task types — advice, decision,
+honesty, restraint (spec `2026-10-25-knows-you-design.md`). Exact facts about
+what happened, and when, belong to tools in a later agent phase, not to the
+weights.
+
 ## The four phases
 
 | Phase | Steps (commands) | Produces |
