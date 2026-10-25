@@ -51,6 +51,7 @@ from personalised_agents.evaluate.evalset import (
     build_manifest,
     freeze_draft,
     load_evalset,
+    old_families,
     parse_generated_prompt,
     read_draft,
     render_draft,
@@ -238,12 +239,19 @@ def _freeze(args: argparse.Namespace, config: Config, paths: EvalPaths) -> int:
 
 def _load_evalset(paths: EvalPaths) -> Evalset | None:
     try:
-        return load_evalset(paths.evalset)
+        evalset = load_evalset(paths.evalset)
     except FileNotFoundError:
         print("No frozen eval set: run `evaluate --build`, edit data/eval/draft.yaml, then "
               "`evaluate --freeze`.", file=sys.stderr)
     except EvalsetError as error:
         print(str(error), file=sys.stderr)
+    else:
+        old = old_families(evalset)
+        if not old:
+            return evalset
+        print(f"The eval set was frozen with old question families ({', '.join(old)}) that this "
+              "version no longer judges. Draft a new one: `evaluate --build --force`, edit "
+              "data/eval/draft.yaml, then `evaluate --freeze --force`.", file=sys.stderr)
     return None
 
 

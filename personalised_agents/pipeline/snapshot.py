@@ -25,6 +25,7 @@ from personalised_agents.evaluate.batches import pending_meta
 from personalised_agents.evaluate.evalset import Evalset, EvalsetError, load_evalset
 from personalised_agents.evaluate.planning import RunPlan, plan_run
 from personalised_agents.evaluate.report import leaderboard, pretraining_check, reconcile
+from personalised_agents.evaluate.sources import FAMILIES
 from personalised_agents.evaluate.store import EvalPaths, load_state, read_records
 from personalised_agents.export.cli import select_from_files
 from personalised_agents.export.exporter import ExportResult
@@ -157,12 +158,19 @@ class Snapshot:
             return pending_meta(self.eval_paths.state, "build") is not None
 
     @cached_property
-    def draft_holdout_fraction(self) -> float | None:
-        """The holdout fraction the current draft was built with; None when
-        there is no draft or its manifest cannot be read."""
+    def draft_is_current(self) -> bool:
+        """Whether the draft on disk was built with today's holdout fraction and
+        question families, so re-freezing it replaces an outdated set."""
         paths = self.eval_paths
         if not (paths.draft.exists() and paths.manifest.exists()):
-            return None
+            return False
+        try:
+            manifest = json.loads(paths.manifest.read_text(encoding="utf-8"))
+            fraction = float(manifest["holdout_fraction"])
+            families = {item["family"] for item in manifest.get("items", {}).values()}
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return False
+        return fraction == self.config.synthesize.holdout_fraction and families <= set(FAMILIES)
         try:
             return float(json.loads(paths.manifest.read_text(encoding="utf-8"))["holdout_fraction"])
         except (ValueError, KeyError, TypeError):
@@ -210,6 +218,15 @@ class Snapshot:
     @cached_property
     def candidates_count(self) -> int | None:
         return self.count_lines(self.candidates_path)
+
+    @cached_property
+    def candidate_types(self) -> frozenset[str]:
+        """The example types in the candidates file (empty when there is none)."""
+        if not self.candidates_path.exists():
+            return frozenset()
+        with reading(self.candidates_path):
+            lines = self.candidates_path.read_text(encoding="utf-8").split("\n")
+            return frozenset(json.loads(line)["example_type"] for line in lines if line.strip())
 
     @cached_property
     def selection(self) -> ExportResult | None:

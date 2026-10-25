@@ -152,7 +152,7 @@ def test_global_card_steps(tmp_path):
 
 GLOBAL_DONE = Step("global", "global card", "done")
 EVALSET_DONE = Step("evalset", "eval set", "done")
-EVALSET = make_evalset([(f"interest-0{i}", "interest", f"Q{i}?", []) for i in range(3)])
+EVALSET = make_evalset([(f"advice-0{i}", "advice", f"Q{i}?", []) for i in range(3)])
 
 
 def fake_run(plan=None, battles=(), checks=(), pending=None):
@@ -244,7 +244,8 @@ def test_synthesize_is_stale_only_when_older_than_intent(tmp_path):
     intent = Path(config.enrich.corpus_dir) / "intent.jsonl"
     write_lines(intent, 1)
     candidates = Path(config.synthesize.candidates_path)
-    write_lines(candidates, 4)
+    candidates.parent.mkdir(parents=True, exist_ok=True)
+    candidates.write_text("".join(json.dumps({"example_type": "advice"}) + "\n" for _ in range(4)))
     same = intent.stat().st_mtime
     os.utime(candidates, (same, same))
     assert synthesize_step(snap(config, tmp_path), GLOBAL_DONE).state == "done"
@@ -407,3 +408,37 @@ def test_an_unreadable_eval_state_blocks_the_run_plan(tmp_path):
     state.write_text("{not json")
     with pytest.raises(UnreadableFile, match="eval"):
         snap(config, tmp_path, evalset_or_error=(EVALSET, None)).run_plan
+
+
+def test_an_eval_set_with_old_families_offers_a_rebuild_then_a_refreeze(tmp_path):
+    config = make_config(tmp_path)
+    old = dict(evalset_or_error=(make_evalset([("interest-00", "interest", "Q?", [])]), None))
+    step = evalset_step(snap(config, tmp_path, **old), GLOBAL_DONE)
+    assert (step.state, step.actions) == ("stale", ["evaluate-rebuild"])
+    assert "old question families" in step.summary
+    eval_dir = Path(config.evaluate.eval_dir)
+    eval_dir.mkdir(parents=True)
+    (eval_dir / "draft.yaml").write_text("[]\n")
+    manifest = eval_dir / "draft.manifest.json"
+    manifest.write_text(json.dumps({"holdout_fraction": config.synthesize.holdout_fraction,
+                                    "items": {"recall_seen-00": {"family": "recall_seen"}}}))
+    assert evalset_step(snap(config, tmp_path, **old), GLOBAL_DONE).actions == ["evaluate-rebuild"]
+    manifest.write_text(json.dumps({"holdout_fraction": config.synthesize.holdout_fraction,
+                                    "items": {"advice-00": {"family": "advice"}}}))
+    redrafted = evalset_step(snap(config, tmp_path, **old), GLOBAL_DONE)
+    assert (redrafted.state, redrafted.actions) == ("review", ["evaluate-refreeze"])
+
+
+def test_candidates_of_old_example_types_make_synthesize_stale(tmp_path):
+    config = make_config(tmp_path)
+    intent = Path(config.enrich.corpus_dir) / "intent.jsonl"
+    write_lines(intent, 1)
+    candidates = Path(config.synthesize.candidates_path)
+    candidates.write_text("".join(json.dumps({"example_type": t}) + "\n" for t in ("recall", "generic")))
+    touch_later(candidates)
+    stale = synthesize_step(snap(config, tmp_path), GLOBAL_DONE)
+    assert (stale.state, stale.actions) == ("stale", ["synthesize"])
+    assert "old example types" in stale.summary
+    candidates.write_text("".join(json.dumps({"example_type": t}) + "\n" for t in ("advice", "generic")))
+    touch_later(candidates)
+    assert synthesize_step(snap(config, tmp_path), GLOBAL_DONE).state == "done"

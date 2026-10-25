@@ -13,8 +13,10 @@ from personalised_agents.enrich.intent import (
     intent_id,
     undecided_intent,
 )
+from personalised_agents.evaluate.evalset import old_families
 from personalised_agents.pipeline.actions import KEY_ENV
 from personalised_agents.pipeline.snapshot import Snapshot, UnreadableFile
+from personalised_agents.synthesize.candidates import EXAMPLE_TYPES
 
 ACTIONABLE = ("review", "ready", "stale")
 
@@ -187,15 +189,17 @@ def evalset_step(s: Snapshot, global_card: Step) -> Step:
         return Step("evalset", title, "stale", summary="evalset.json cannot be trusted", hint=error,
                     actions=["evaluate-refreeze"])
     if evalset is not None:
-        fraction = s.config.synthesize.holdout_fraction
-        if evalset.holdout_fraction != fraction:
-            if s.draft_holdout_fraction == fraction:  # already redrafted: re-freezing replaces the set
-                return Step("evalset", title, "review", summary="a new draft is ready to replace the frozen set",
-                            hint=f"Edit {s.eval_paths.draft} (delete or reword questions), then re-freeze it.",
-                            actions=["evaluate-refreeze"])
-            return _with_key(s, "evalset", title, "stale", "evaluate-rebuild", "anthropic",
-                             "synthesize.holdout_fraction changed since freezing")
-        return Step("evalset", title, "done", summary=f"{_n(len(evalset.items), 'question')} frozen")
+        if evalset.holdout_fraction != s.config.synthesize.holdout_fraction:
+            outdated = "synthesize.holdout_fraction changed since freezing"
+        elif old_families(evalset):
+            outdated = "frozen with the old question families"
+        else:
+            return Step("evalset", title, "done", summary=f"{_n(len(evalset.items), 'question')} frozen")
+        if s.draft_is_current:  # already redrafted: re-freezing replaces the set
+            return Step("evalset", title, "review", summary="a new draft is ready to replace the frozen set",
+                        hint=f"Edit {s.eval_paths.draft} (delete or reword questions), then re-freeze it.",
+                        actions=["evaluate-refreeze"])
+        return _with_key(s, "evalset", title, "stale", "evaluate-rebuild", "anthropic", outdated)
     if s.build_pending:
         return _with_key(s, "evalset", title, "ready", "evaluate-build", "anthropic",
                          "a drafting batch is waiting to be collected")
@@ -282,6 +286,9 @@ def synthesize_step(s: Snapshot, global_card: Step) -> Step:
     count = s.candidates_count
     if not count:
         return _with_key(s, "synthesize", title, "ready", "synthesize", "anthropic", "no candidates yet")
+    if s.candidate_types - set(EXAMPLE_TYPES):
+        return _with_key(s, "synthesize", title, "stale", "synthesize", "anthropic",
+                         f"{_n(count, 'candidate')} made with the old example types")
     if _newer(s, s.intent_path, s.candidates_path):
         return _with_key(s, "synthesize", title, "stale", "synthesize", "anthropic",
                          f"{_n(count, 'candidate')}, older than the intent narratives")

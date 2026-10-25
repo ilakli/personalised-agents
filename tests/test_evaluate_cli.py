@@ -432,3 +432,19 @@ def test_declined_smoke_records_nothing(env, monkeypatch):
     monkeypatch.setattr("builtins.input", lambda question: "n")
     assert evaluate(env, "--smoke") == 0
     assert not (env.eval / "smoke.json").exists()
+
+
+def test_an_eval_set_with_old_families_is_refused_cleanly(env, capsys):
+    from personalised_agents.evaluate.evalset import evalset_hash, write_evalset
+
+    payload = {"version": 1, "frozen_at": "2026-10-25T00:00:00Z", "global_narrative": "g",
+               "holdout_fraction": 0.5,
+               "items": [{"id": "interest-00", "family": "interest", "prompt": "Q?",
+                          "sources": [], "clusters": []}]}
+    payload["sha256"] = evalset_hash(payload)
+    write_evalset(payload, env.eval / "evalset.json")
+    assert evaluate(env, "--yes") == 1
+    err = capsys.readouterr().err
+    assert "old question families (interest)" in err and "evaluate --build --force" in err
+    assert evaluate(env, "--report") == 1
+    assert env.batch.submitted == []

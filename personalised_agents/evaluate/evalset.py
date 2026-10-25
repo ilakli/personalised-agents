@@ -238,6 +238,11 @@ class Evalset:
     items: tuple[EvalItem, ...]
 
 
+def old_families(evalset: "Evalset") -> list[str]:
+    """Families in a frozen set that this version no longer drafts or judges."""
+    return sorted({item.family for item in evalset.items} - set(FAMILIES))
+
+
 def evalset_hash(payload: dict) -> str:
     return item_id({
         "version": payload["version"],
