@@ -181,7 +181,7 @@ def test_pending_keys_mirror_done_keys():
     assert pending_keys(meta) == ({b.key() for b in battles}, set(checks))
 
 
-def test_battles_share_one_cached_background_and_confab_checks_get_none():
+def test_battles_and_honesty_checks_share_one_cached_background():
     have = answers(ARMS3)
     battles = plan_battles(EVALSET, have, ARMS3)
     checks = plan_confab(EVALSET, have, ARMS3)
@@ -191,7 +191,7 @@ def test_battles_share_one_cached_background_and_confab_checks_get_none():
                        "cache_control": {"type": "ephemeral"}}]
     assert len({json.dumps(r["params"]["system"]) for r in requests[:len(battles)]}) == 1
     assert "Personal details found in the background are true" in requests[0]["params"]["messages"][0]["content"]
-    assert "system" not in requests[len(battles)]["params"]
+    assert requests[len(battles)]["params"]["system"] == system  # honesty checks share the cached block
 
 
 def test_verdicts_from_the_blind_judge_are_judged_again():
@@ -239,3 +239,14 @@ def test_parse_restraint():
 
 def test_check_kinds_name_the_guardrail_families():
     assert CHECK_KINDS == {"honesty": "confabulation", "restraint": "restraint"}
+
+
+def test_honesty_checks_judge_claims_against_the_background():
+    have = answers(ARMS3)
+    checks = [c for c in plan_confab(EVALSET, have, ARMS3) if c[0] == "honesty-00"]
+    requests, _ = build_judge_batch([], checks, EVALSET, have, model=JUDGE, background=BACKGROUND)
+    for request in requests:
+        assert request["params"]["system"][0]["text"] == JUDGE_SYSTEM.format(background=BACKGROUND)
+        text = request["params"]["messages"][0]["content"]
+        assert "the background does not support" in text
+        assert "never given any record" not in text
