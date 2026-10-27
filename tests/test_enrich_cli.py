@@ -7,9 +7,22 @@ import personalised_agents.enrich.cli as enrich_cli
 from personalised_agents.cli import main
 from personalised_agents.config import MissingSecretError
 from personalised_agents.curate.store import Decision, append_decision, domain_item_id
+from personalised_agents.enrich.fetch import Download
 from personalised_agents.extract.records import HistoryRecord, write_jsonl
 
 NOW = datetime(2026, 8, 31, tzinfo=timezone.utc)
+
+PAGE_HTML = (
+    "<html><head><title>Title</title></head><body><article>"
+    + "".join(f"<p>Part {i}. A readable paragraph about setting up the docs, long enough to count.</p>"
+              for i in range(4))
+    + "</article></body></html>"
+)
+SUMMARY = json.dumps({"usable": True, "summary": "Fake summary."})
+
+
+def serve(url):
+    return Download(html=PAGE_HTML, url=url)
 
 
 def history_record(url, session="chrome-0001", minutes=0):
@@ -36,9 +49,9 @@ def workspace(tmp_path, monkeypatch):
 
     class FakeBatch:
         def run(self, requests):
-            return {r["custom_id"]: "Fake summary." for r in requests}
+            return {r["custom_id"]: SUMMARY for r in requests}
 
-    monkeypatch.setattr(enrich_cli, "FETCH_FN", lambda url: f"text of {url}")
+    monkeypatch.setattr(enrich_cli, "FETCH_FN", serve)
     monkeypatch.setattr(enrich_cli, "make_batch_client", lambda config: FakeBatch())
     return {
         "history": history,
@@ -104,6 +117,27 @@ def test_confirmed_builds_the_corpus(workspace, capsys):
 
     trails = (workspace["corpus"] / "trails.jsonl").read_text().splitlines()
     assert len(trails) == 1  # the two-page docs session; example.org session excluded
+    assert "Read 2 pages: 2 with text, 0 from metadata alone, 0 title only." in capsys.readouterr().out
+
+
+def test_a_second_run_reads_only_pages_it_could_not_read(workspace, monkeypatch, capsys):
+    main(args(workspace, "--filter"))
+    keep(workspace, "docs.example.com")
+
+    def first(url):
+        if url.endswith("/b"):
+            raise OSError("timed out")
+        return serve(url)
+
+    monkeypatch.setattr(enrich_cli, "FETCH_FN", first)
+    assert main(args(workspace, "--confirmed")) == 0
+    assert "Title only, why: download failed 1" in capsys.readouterr().out
+
+    fetched = []
+    monkeypatch.setattr(enrich_cli, "FETCH_FN", lambda url: fetched.append(url) or serve(url))
+    assert main(args(workspace, "--confirmed")) == 0
+    assert fetched == ["https://docs.example.com/b"]
+    assert "2 with text" in capsys.readouterr().out
 
 
 def test_vetoed_and_undecided_domains_are_not_fetched(workspace, capsys):
@@ -113,7 +147,7 @@ def test_vetoed_and_undecided_domains_are_not_fetched(workspace, capsys):
 
     def spy(url):
         fetched.append(url)
-        return "text"
+        return serve(url)
 
     import personalised_agents.enrich.cli as cli_module
 
@@ -130,7 +164,7 @@ def test_confirmed_checks_api_key_before_fetching(workspace, capsys, monkeypatch
 
     def spy(url):
         fetched.append(url)
-        return "text"
+        return serve(url)
 
     monkeypatch.setattr(enrich_cli, "FETCH_FN", spy)
 

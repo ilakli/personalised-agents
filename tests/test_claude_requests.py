@@ -7,6 +7,8 @@ cluster label (max_tokens=64) came back empty and fell back to "Misc". These
 prompts ask for short, strictly formatted replies; thinking only truncates
 them."""
 
+from dataclasses import replace
+
 import pytest
 
 from personalised_agents.claude_batch import NO_THINKING
@@ -29,7 +31,8 @@ PAGE = PageRecord(
 
 
 def every_request():
-    yield "summaries", build_summary_requests([PAGE], model="claude-haiku-4-5", text_limit=100)[0]
+    yield "summaries", build_summary_requests([replace(PAGE, summary=None)], model="claude-haiku-4-5",
+                                               text_limit=100)[0]
     yield "cluster labels", build_label_requests([[PAGE]], model="claude-opus-5")[0]
     yield "intent cluster", build_cluster_requests([{"cluster_id": 0, "label": "Gardening"}],
                                                    model="claude-sonnet-5")[0]

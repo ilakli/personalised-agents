@@ -1,23 +1,37 @@
-"""Fetch readable text for the top-scored pages. Only kept-domain URLs ever
-reach this module; the CLI enforces that. Failures are logged and skipped;
-JS-only/paywalled pages degrade to title+URL records."""
+"""Read the top-scored pages. Only kept-domain URLs ever reach this module;
+the CLI enforces that. Each page is read generically (enrich/content.py) and
+checked against the title the browser recorded; a page we cannot read — a
+failed download, a wall, nothing beyond the title — is kept as title-only
+with the reason, so later steps and the coverage report can see it."""
 
 from __future__ import annotations
 
 import hashlib
 import json
 import time
-from dataclasses import asdict, dataclass
+from collections import Counter
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Sequence
+from typing import Any, Callable, Collection, Sequence
 
+from personalised_agents.enrich.content import check_page, parse_page, titles_agree
 from personalised_agents.enrich.scoring import UrlScore
+
+# Pages read with an older version are read again. 0 is every record written
+# before pages were read this way.
+FETCH_VERSION = 1
 
 
 class FetchFailedError(RuntimeError):
     """Raised when the download itself failed (404/DNS/timeout/etc.), as
-    distinct from a successful download that yields no extractable text."""
+    distinct from a successful download that yields no readable content."""
+
+
+@dataclass(frozen=True)
+class Download:
+    html: str
+    url: str  # where the request ended, after redirects
 
 
 @dataclass(frozen=True)
@@ -32,10 +46,29 @@ class PageRecord:
     total_dwell_seconds: int
     score: int
     summary: str | None = None
+    kind: str = "page"
+    metadata: dict[str, Any] = field(default_factory=dict, hash=False)
+    canonical_url: str | None = None
+    note: str | None = None  # why the page is title-only
+    fetch_version: int = 0
 
     @property
     def page_id(self) -> str:
         return hashlib.sha256(self.url.encode("utf-8")).hexdigest()[:16]
+
+    @property
+    def depth(self) -> str:
+        """What could be read: "text", "metadata" (structured data alone) or "title"."""
+        if self.status != "ok":
+            return "title"
+        return "text" if self.text else "metadata"
+
+
+def title_only(page: PageRecord, note: str) -> PageRecord:
+    return replace(
+        page, status="degraded", text=None, summary=None, kind="page", metadata={},
+        canonical_url=None, note=note,
+    )
 
 
 def write_page(page: PageRecord, pages_dir: Path) -> Path:
@@ -47,9 +80,36 @@ def write_page(page: PageRecord, pages_dir: Path) -> Path:
     return path
 
 
+def read_page(
+    item: UrlScore, fetch_fn: Callable[[str], Download], *, now: datetime, log_path: Path
+) -> PageRecord:
+    page = PageRecord(
+        url=item.url, title=item.title, domain=item.domain, text=None, status="ok",
+        fetched_at=now.isoformat(), visit_count=item.visit_count,
+        total_dwell_seconds=item.total_dwell_seconds, score=item.score,
+        fetch_version=FETCH_VERSION,
+    )
+    try:
+        download = fetch_fn(item.url)
+    except Exception as error:  # noqa: BLE001 — any fetch failure is loggable
+        with log_path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps({"url": item.url, "error": str(error)}) + "\n")
+        return title_only(page, f"download failed: {error}")
+    content = parse_page(download.html, download.url)
+    problem = check_page(content, item.title)
+    if problem:
+        return title_only(page, problem)
+    if not content.readable:
+        return title_only(page, "no content: nothing readable beyond the title")
+    return replace(
+        page, text=content.text, kind=content.kind, metadata=content.metadata,
+        canonical_url=content.canonical_url,
+    )
+
+
 def fetch_pages(
     scores: Sequence[UrlScore],
-    fetch_fn: Callable[[str], str | None],
+    fetch_fn: Callable[[str], Download],
     *,
     max_pages: int,
     delay_seconds: float,
@@ -57,36 +117,93 @@ def fetch_pages(
     log_path: str | Path,
     now_fn: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
 ) -> list[PageRecord]:
+    """Read the top pages into pages_dir. A page already read this way is kept
+    with its summary; new URLs, title-only pages and older records are read
+    again. Each page is written as soon as it is read, so an interrupted run
+    resumes; pages that turn out to be one item are merged at the end."""
     pages_dir = Path(pages_dir)
     log_path = Path(log_path)
     log_path.parent.mkdir(parents=True, exist_ok=True)
+    stored = {page.url: page for page in load_pages(pages_dir)} if pages_dir.exists() else {}
 
     pages: list[PageRecord] = []
-    for position, item in enumerate(scores[:max_pages]):
-        if position and delay_seconds:
-            time.sleep(delay_seconds)
-        try:
-            text = fetch_fn(item.url)
-        except Exception as error:  # noqa: BLE001 — any fetch failure is loggable
-            with log_path.open("a", encoding="utf-8") as handle:
-                handle.write(
-                    json.dumps({"url": item.url, "error": str(error)}) + "\n"
-                )
-            continue
-        page = PageRecord(
-            url=item.url,
-            title=item.title,
-            domain=item.domain,
-            text=text,
-            status="ok" if text else "degraded",
-            fetched_at=now_fn().isoformat(),
-            visit_count=item.visit_count,
-            total_dwell_seconds=item.total_dwell_seconds,
-            score=item.score,
-        )
+    downloads = 0
+    for item in scores[:max_pages]:
+        previous = stored.get(item.url)
+        if previous and previous.status == "ok" and previous.fetch_version == FETCH_VERSION:
+            page = replace(
+                previous, title=item.title, visit_count=item.visit_count,
+                total_dwell_seconds=item.total_dwell_seconds, score=item.score,
+            )
+        else:
+            if downloads and delay_seconds:
+                time.sleep(delay_seconds)
+            downloads += 1
+            page = read_page(item, fetch_fn, now=now_fn(), log_path=log_path)
         write_page(page, pages_dir)
         pages.append(page)
-    return pages
+
+    merged, absorbed = merge_duplicates(pages, known_urls=stored.keys())
+    if absorbed:
+        for page in absorbed:
+            (pages_dir / f"{page.page_id}.json").unlink(missing_ok=True)
+        for page in merged:
+            write_page(page, pages_dir)
+    return merged
+
+
+def merge_duplicates(
+    pages: Sequence[PageRecord], *, known_urls: Collection[str]
+) -> tuple[list[PageRecord], list[PageRecord]]:
+    """Fold pages that declare one canonical URL into one page: a readable
+    one, then one already in the corpus (its id, and so its side of the
+    held-out split, stays put), then the highest-scored. Visits and dwell add
+    up. A page whose title disagrees stays apart, so a site that points every
+    canonical at its home page does not collapse into one item. Returns the
+    pages and the ones folded away."""
+    groups: dict[str, list[PageRecord]] = {}
+    for page in pages:
+        groups.setdefault(page.canonical_url or page.url, []).append(page)
+
+    merged: list[PageRecord] = []
+    absorbed: list[PageRecord] = []
+    for group in groups.values():
+        lead, *rest = sorted(
+            group, key=lambda p: (p.status != "ok", p.url not in known_urls, -p.score, p.url)
+        )
+        same = [p for p in rest if titles_agree(p.title, [lead.title])]
+        merged.extend(p for p in rest if p not in same)
+        if same:
+            visits = lead.visit_count + sum(p.visit_count for p in same)
+            dwell = lead.total_dwell_seconds + sum(p.total_dwell_seconds for p in same)
+            # The score is visits x dwell, as in scoring.score_urls.
+            lead = replace(lead, visit_count=visits, total_dwell_seconds=dwell, score=visits * dwell)
+        merged.append(lead)
+        absorbed.extend(same)
+    merged.sort(key=lambda p: (-p.score, p.url))
+    return merged, absorbed
+
+
+def coverage(pages: Sequence[PageRecord]) -> str:
+    """What reading got: pages by depth, the kinds of item found, and why and
+    where pages stayed title-only."""
+    depths = Counter(p.depth for p in pages)
+    lines = [
+        f"Read {len(pages):,} pages: {depths['text']:,} with text, "
+        f"{depths['metadata']:,} from metadata alone, {depths['title']:,} title only."
+    ]
+    kinds = Counter(p.kind for p in pages if p.kind != "page")
+    if kinds:
+        lines.append("Kinds: " + _tally(kinds))
+    thin = [p for p in pages if p.depth == "title"]
+    if thin:
+        lines.append("Title only, why: " + _tally(Counter((p.note or "unknown").split(":")[0] for p in thin)))
+        lines.append("Title only, where: " + _tally(Counter(p.domain for p in thin), limit=10))
+    return "\n".join(lines)
+
+
+def _tally(counts: Counter, limit: int | None = None) -> str:
+    return " · ".join(f"{name} {count:,}" for name, count in counts.most_common(limit))
 
 
 def load_pages(pages_dir: str | Path) -> list[PageRecord]:
@@ -99,14 +216,14 @@ def load_pages(pages_dir: str | Path) -> list[PageRecord]:
     return pages
 
 
-def default_fetch(url: str) -> str | None:
-    """Real network fetch. `fetch_url` returning None means the download
-    itself failed (404/DNS/timeout/etc.) — that's a loggable failure, not a
-    degrade, so it raises. A successful download that yields no extractable
-    text (JS-only/paywalled pages) degrades to None."""
-    from trafilatura import extract, fetch_url
+def default_fetch(url: str) -> Download:
+    """Real network fetch: the page's HTML and the URL it ended at. Anything
+    but a 200 with a body is a FetchFailedError (404/403/DNS/timeout/etc.)."""
+    from trafilatura import fetch_response
 
-    downloaded = fetch_url(url)
-    if not downloaded:
+    response = fetch_response(url, decode=True)
+    if response is None:
         raise FetchFailedError(f"download failed: {url}")
-    return extract(downloaded) or None
+    if response.status != 200 or not response.html:
+        raise FetchFailedError(f"HTTP {response.status}: {url}")
+    return Download(html=response.html, url=response.url or url)

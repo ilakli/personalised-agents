@@ -121,6 +121,24 @@ Only explicitly kept domains are fetched. Output lands in `data/corpus/`
 session trails in `trails.jsonl`). Cost: roughly single-digit dollars for
 1,500 page summaries on Haiku at batch pricing.
 
+Each page is read generically: besides its text, enrich reads the structured
+data sites publish for search engines and link previews (schema.org,
+OpenGraph), so a book page yields its author and description and a video its
+channel and description even when JavaScript builds the page. It then checks
+that what it read is the page you saw — the page's own title must match the
+title your browser recorded — so a cookie notice, a bot check or a sign-in
+wall is never summarised as content. Pages it cannot read stay in the corpus
+as title-only, with the reason. When it finishes it prints what it got:
+
+    Read 1,500 pages: 1,180 with text, 210 from metadata alone, 110 title only.
+    Kinds: video 240 · article 190 · book 85
+    Title only, why: download failed 60 · different page 35 · blocked 15
+    Title only, where: www.example.com 30 · ...
+
+Re-running `enrich --confirmed` keeps every page it has already read, with
+its summary, and reads again only new and title-only pages, so an
+interrupted run resumes and a corpus built before this upgrades in place.
+
 `enrich --confirmed` also writes `data/corpus/clusters.json` (interest
 cluster membership). A corpus built before that file existed needs one
 cheap pass — no fetching, no summarising, only cluster labels:

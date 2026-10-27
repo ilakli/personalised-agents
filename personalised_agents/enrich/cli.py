@@ -1,7 +1,8 @@
 """The `enrich` subcommand. Phases:
 
   enrich --filter     privacy filter -> data/review/candidate_domains.json, stop
-  enrich --confirmed  fetch + summarise + cluster + profile for explicitly kept domains
+  enrich --confirmed  read + summarise + cluster + profile for explicitly kept domains;
+                      a re-run reads again only new and title-only pages
   enrich --recluster  re-cluster an existing corpus (no fetch, no summarise);
                       writes clusters.json for corpora built before it existed
   enrich --intent     grounded "why" narratives per cluster -> data/corpus/intent.jsonl
@@ -20,7 +21,7 @@ from personalised_agents.claude_batch import AnthropicBatchClient
 from personalised_agents.config import Config, MissingSecretError, load_config
 from personalised_agents.curate.store import load_effective_decisions
 from personalised_agents.enrich.clusters import cluster_pages, label_clusters, write_clusters
-from personalised_agents.enrich.fetch import default_fetch, fetch_pages, load_pages
+from personalised_agents.enrich.fetch import coverage, default_fetch, fetch_pages, load_pages
 from personalised_agents.enrich.filtering import domain_of, filter_records
 from personalised_agents.enrich.gate import read_candidates, resolve_gate, write_candidates
 from personalised_agents.enrich.intent_run import generate_intent
@@ -186,7 +187,7 @@ def run(args: argparse.Namespace) -> int:
         pages_dir=corpus_dir / "pages",
         log_path=corpus_dir / "fetch_log.jsonl",
     )
-    print(f"Fetched {len(pages)} pages.")
+    print(f"Pages ready: {len(pages):,}. Summarising the ones without a summary.")
 
     pages = summarise_pages(
         pages,
@@ -196,6 +197,7 @@ def run(args: argparse.Namespace) -> int:
         pages_dir=corpus_dir / "pages",
     )
     print("Summaries done.")
+    print(coverage(pages))
 
     trail_count = build_profile(pages, confirmed, client, enrich, corpus_dir, datetime.now(timezone.utc))
     print(f"Corpus ready: {corpus_dir}/pages, clusters.json, trails.jsonl ({trail_count}), profile.md")

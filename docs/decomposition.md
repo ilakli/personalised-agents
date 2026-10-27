@@ -20,7 +20,7 @@ second one.
 | Package | Owns |
 |---|---|
 | `extract/` | browser databases → records → sessions → `data/history.jsonl` (chromium, firefox, safari, takeout, discovery, dbcopy, timestamps, sessions, records, pipeline, cli) |
-| `enrich/` | privacy filter (`filtering`), domain gate (`gate`), `fetch`, `summarise`, `scoring`, `clusters`, `profile`, `trends`, `trails`; the intent layer (`intent`, `intent_prompts`, `intent_validate`, `intent_run`); `cli` |
+| `enrich/` | privacy filter (`filtering`), domain gate (`gate`), `content` (read one page: structured data, text, the check against the browser's title), `fetch`, `summarise`, `scoring`, `clusters`, `profile`, `trends`, `trails`; the intent layer (`intent`, `intent_prompts`, `intent_validate`, `intent_run`); `cli` |
 | `curate/` | `store.py`: review decisions (append-only, effective = last per item); `cli.py` launches the web app |
 | `synthesize/` | `inputs` (corpus bundle, held-out split), `prompts`, `candidates`, `validate`, `generic`, `cli` |
 | `export/` | `exporter` (decisions → dataset + preferences), `cli` (`select_from_files`) |
