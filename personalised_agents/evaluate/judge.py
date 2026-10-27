@@ -11,9 +11,9 @@ from dataclasses import dataclass
 from itertools import combinations
 from typing import Callable, Iterable, Mapping, Sequence
 
-from personalised_agents.claude_batch import NO_THINKING
+from personalised_agents.claude_batch import NO_THINKING, parse_json_reply
 from personalised_agents.evaluate.arms import ARMS, Arm
-from personalised_agents.evaluate.evalset import EvalItem, Evalset, parse_json_reply
+from personalised_agents.evaluate.evalset import EvalItem, Evalset
 
 DIMENSIONS = ("accurate", "fits_you", "helpful", "overall")
 VERDICTS = ("1", "2", "tie")

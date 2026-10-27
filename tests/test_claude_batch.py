@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from personalised_agents.claude_batch import AnthropicBatchClient, extract_text
+from personalised_agents.claude_batch import AnthropicBatchClient, extract_text, parse_json_reply
 from personalised_agents.config import MissingSecretError
 
 
@@ -72,3 +72,14 @@ def test_run_with_no_requests_creates_nothing():
     client = AnthropicBatchClient(poll_seconds=0, sdk=fake_sdk(batches))
     assert client.run([]) == {}
     assert batches.created == []
+
+
+def test_parse_json_reply_strips_fences():
+    assert parse_json_reply('```\n{"a": 1}\n```') == {"a": 1}
+
+
+def test_parse_json_reply_takes_the_object_that_ends_a_reasoned_reply():
+    assert parse_json_reply('Some reasoning first.\n{"a": 1}') == {"a": 1}
+    assert parse_json_reply('Reasoning {with braces}.\n```json\n{"a": {"b": 2}}\n```') == {"a": {"b": 2}}
+    with pytest.raises(ValueError):
+        parse_json_reply('Reasoning, then a cut-off {"a": 1')

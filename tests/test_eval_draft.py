@@ -7,7 +7,6 @@ from personalised_agents.evaluate.evalset import (
     build_generation_requests,
     build_manifest,
     parse_generated_prompt,
-    parse_json_reply,
     read_draft,
     render_draft,
 )
@@ -84,17 +83,6 @@ def test_parse_generated_prompt_accepts_plain_and_fenced(reply, expected):
 def test_parse_generated_prompt_rejects_unusable_replies(reply):
     with pytest.raises(ValueError):
         parse_generated_prompt(reply)
-
-
-def test_parse_json_reply_strips_fences():
-    assert parse_json_reply('```\n{"a": 1}\n```') == {"a": 1}
-
-
-def test_parse_json_reply_takes_the_object_that_ends_a_reasoned_reply():
-    assert parse_json_reply('Some reasoning first.\n{"a": 1}') == {"a": 1}
-    assert parse_json_reply('Reasoning {with braces}.\n```json\n{"a": {"b": 2}}\n```') == {"a": {"b": 2}}
-    with pytest.raises(ValueError):
-        parse_json_reply('Reasoning, then a cut-off {"a": 1')
 
 
 def test_draft_round_trips_tricky_prompts_and_numeric_page_ids(tmp_path):

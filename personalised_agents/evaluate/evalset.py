@@ -13,7 +13,7 @@ from typing import Sequence
 
 import yaml
 
-from personalised_agents.claude_batch import NO_THINKING
+from personalised_agents.claude_batch import NO_THINKING, parse_json_reply
 from personalised_agents.curate.store import item_id
 from personalised_agents.enrich.fetch import PageRecord
 from personalised_agents.evaluate.sources import FAMILIES, EvalInputs, SourceSpec, distinct_unseen
@@ -66,38 +66,6 @@ class FreezeError(ValueError):
     def __init__(self, problems: list[str]) -> None:
         super().__init__("\n".join(problems))
         self.problems = problems
-
-
-def parse_json_reply(text: str) -> object:
-    cleaned = text.strip()
-    if cleaned.startswith("```"):
-        cleaned = cleaned.split("\n", 1)[1] if "\n" in cleaned else ""
-        cleaned = cleaned.rsplit("```", 1)[0].strip()
-    try:
-        return json.loads(cleaned)
-    except json.JSONDecodeError as error:
-        found = _trailing_object(cleaned)
-        if found is None:
-            raise ValueError(f"not valid JSON: {error}") from error
-        return found
-
-
-def _trailing_object(text: str) -> dict | None:
-    """The JSON object that ends a reply after some prose: the judge sometimes
-    reasons first and gives its verdict last."""
-    tail = text.rstrip().removesuffix("```").rstrip()
-    decoder = json.JSONDecoder()
-    start = tail.rfind("{")
-    while start != -1:
-        try:
-            value, end = decoder.raw_decode(tail, start)
-        except json.JSONDecodeError:
-            pass
-        else:
-            if end == len(tail) and isinstance(value, dict):
-                return value
-        start = tail.rfind("{", 0, start)
-    return None
 
 
 def _page_lines(page: PageRecord) -> str:

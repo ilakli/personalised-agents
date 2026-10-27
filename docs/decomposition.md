@@ -12,7 +12,7 @@ second one.
 |---|---|
 | `config.py` | `config.yaml` → one frozen dataclass per stage; `require_env` for secrets; `load_env_file` for the git-ignored `.env` |
 | `cli.py` | the `personalised-agents` dispatcher; each stage registers `add_parser` |
-| `claude_batch.py` | the only Anthropic seam: `AnthropicBatchClient` (`submit` / `wait` / `run`), `NO_THINKING` |
+| `claude_batch.py` | the only Anthropic seam: `AnthropicBatchClient` (`submit` / `wait` / `run`), `NO_THINKING`, `parse_json_reply` |
 | `together_client.py` | the only Together seam: `TogetherFineTuneClient` |
 
 **Stages**
@@ -66,7 +66,7 @@ second one.
 | A stable id for a payload | `curate.store.item_id` / `canonical_json` (render floats with `repr`) |
 | Corpus and the held-out split | `synthesize.inputs.load_bundle`, `is_holdout` |
 | Eval inputs, eval plan | `evaluate.sources.load_inputs`, `evaluate.planning.plan_run` |
-| Strict JSON from a model | `evaluate.evalset.parse_json_reply` |
+| Strict JSON from a model | `claude_batch.parse_json_reply` |
 | Costs | each stage's estimator: `train.dataset.estimate_cost`, `evaluate.costs` |
 | Pipeline state | `pipeline/status` (`build_status`) — never re-derive stage state elsewhere |
 | Keyboard shortcuts in the app | `web/src/keys.ts` `guardedKey` |
