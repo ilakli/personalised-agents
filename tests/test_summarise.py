@@ -61,6 +61,7 @@ def test_a_page_read_from_metadata_alone_is_summarised_from_it():
     assert "creator: Ada Gardener" in content
     assert "genre: Gardening, Soil" in content
     assert "could not be read" in content
+    assert "still usable" in content  # a paywall in front of a described item is no reason to drop it
 
 
 def test_apply_summaries_uses_the_reply():

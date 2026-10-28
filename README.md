@@ -127,11 +127,15 @@ OpenGraph), so a book page yields its author and description and a video its
 channel and description even when JavaScript builds the page. It then checks
 that what it read is the page you saw — the page's own title must match the
 title your browser recorded — so a cookie notice, a bot check or a sign-in
-wall is never summarised as content. Pages it cannot read stay in the corpus
-as title-only, with the reason. When it finishes it prints what it got:
+wall is never summarised as content. A paywalled article is read from its
+headline, author and description. Reading is signed out: anything that only
+exists behind your sign-in (private documents, feeds, messages) is never
+fetched, and those pages stay in the corpus as title-only, with the reason,
+like every page it cannot read. When it finishes it prints what it got:
 
     Read 1,500 pages: 1,180 with text, 210 from metadata alone, 110 title only.
     Kinds: video 240 · article 190 · book 85
+    Walled, read from metadata alone: 70
     Title only, why: download failed 60 · different page 35 · blocked 15
     Title only, where: www.example.com 30 · ...
 

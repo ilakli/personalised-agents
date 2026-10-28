@@ -55,14 +55,24 @@ is the anchor:
    (sites title pages differently from the tab: locale, suffixes). Walls are
    short.
 2. Otherwise at least half the words of the browser's title must appear in
-   the page's titles — else `different page: <the page's title>`. A consent
-   page ("Before you continue to …"), a bot check ("Just a moment…"), a
-   sign-in wall or a soft 404 fails here.
-3. Otherwise a short list of wall phrases (consent, captcha, "enable
-   JavaScript", "access denied", …) — `blocked: <phrase>`. This catches walls
-   whose tab title was itself generic.
+   the page's titles, not counting the site's own name (its host's words:
+   "Feed | LinkedIn" must not match the sign-in page because both say
+   LinkedIn) — else `different page: <the page's title>`. A consent page
+   ("Before you continue to …"), a bot check ("Just a moment…"), a sign-in
+   redirect or a soft 404 fails here.
+3. A short page that reads like a wall (consent, captcha, "enable
+   JavaScript", "sign in to continue", "subscribe to continue reading", …)
+   has its text dropped: the text is the wall, not the item. Its structured
+   data still counts — a paywalled article keeps its headline, author and
+   description, noted `walled: <phrase>`. With nothing left it is
+   `blocked: <phrase>`.
 4. A page that passes but has neither text nor descriptive metadata
    (description, creator, genre, keywords) is `no content`.
+
+Reading is signed out: no cookies, a clean client. Content that only exists
+behind a sign-in (private documents, feeds, messages) is never read; those
+pages stay title-only, which is honest — the tab title is all that is known
+without the person's session.
 
 Haiku is the last check (§4).
 
@@ -73,7 +83,7 @@ Haiku is the last check (§4).
 | Field | Meaning |
 |---|---|
 | `kind`, `metadata`, `canonical_url` | from §1 |
-| `note` | why a page is title-only: `download failed: …`, `different page: …`, `blocked: …`, `no content: …`, `unusable: …` |
+| `note` | why a page is title-only (`download failed: …`, `different page: …`, `blocked: …`, `no content: …`, `unusable: …`), or the wall a metadata-only page was behind (`walled: …`) |
 | `fetch_version` | `1` for pages read this way; `0` for older records |
 
 `depth` (a property, not stored) is `text`, `metadata` (structured data
@@ -103,8 +113,10 @@ The summary request gains the item's kind and metadata, asks Haiku to lead
 with what the item is and who made it, and asks for strict JSON:
 `{"usable": bool, "summary": str}`.
 
-- `usable: false` (a notice, a prompt, an error or navigation page) makes
-  the page title-only (`unusable: …`).
+- `usable: false` (a notice, a prompt, an error or navigation page, with
+  nothing describing the item) makes the page title-only (`unusable: …`). A
+  page whose text a paywall or sign-in cut off is still usable when its
+  title or metadata says what the item is.
 - A page with no valid reply keeps `summary: null`, so the next run asks
   again; `status` already reports "N pages still to summarise".
 - Pages that already have a summary are not asked again.
@@ -125,5 +137,5 @@ same check:
 ## 6. Reporting
 
 After summaries, `enrich --confirmed` prints what reading got: pages by
-depth, the kinds of item found, and title-only pages by reason and by
-domain. That breakdown is the measure for the next step.
+depth, the kinds of item found, how many were read from metadata behind a
+wall, and title-only pages by reason and by domain. That breakdown is the measure for the next step.

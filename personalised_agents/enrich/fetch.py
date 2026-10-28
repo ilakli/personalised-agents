@@ -49,7 +49,7 @@ class PageRecord:
     kind: str = "page"
     metadata: dict[str, Any] = field(default_factory=dict, hash=False)
     canonical_url: str | None = None
-    note: str | None = None  # why the page is title-only
+    note: str | None = None  # why the page is title-only, or the wall its text was behind
     fetch_version: int = 0
 
     @property
@@ -96,14 +96,12 @@ def read_page(
             handle.write(json.dumps({"url": item.url, "error": str(error)}) + "\n")
         return title_only(page, f"download failed: {error}")
     content = parse_page(download.html, download.url)
-    problem = check_page(content, item.title)
+    problem = check_page(content, item.title, item.url)
     if problem:
         return title_only(page, problem)
-    if not content.readable:
-        return title_only(page, "no content: nothing readable beyond the title")
     return replace(
         page, text=content.text, kind=content.kind, metadata=content.metadata,
-        canonical_url=content.canonical_url,
+        canonical_url=content.canonical_url, note=f"walled: {content.wall}" if content.wall else None,
     )
 
 
@@ -171,7 +169,7 @@ def merge_duplicates(
         lead, *rest = sorted(
             group, key=lambda p: (p.status != "ok", p.url not in known_urls, -p.score, p.url)
         )
-        same = [p for p in rest if titles_agree(p.title, [lead.title])]
+        same = [p for p in rest if titles_agree(p.title, [lead.title], site=lead.domain)]
         merged.extend(p for p in rest if p not in same)
         if same:
             visits = lead.visit_count + sum(p.visit_count for p in same)
@@ -195,6 +193,9 @@ def coverage(pages: Sequence[PageRecord]) -> str:
     kinds = Counter(p.kind for p in pages if p.kind != "page")
     if kinds:
         lines.append("Kinds: " + _tally(kinds))
+    walled = sum(1 for p in pages if p.status == "ok" and p.note)
+    if walled:
+        lines.append(f"Walled, read from metadata alone: {walled:,}")
     thin = [p for p in pages if p.depth == "title"]
     if thin:
         lines.append("Title only, why: " + _tally(Counter((p.note or "unknown").split(":")[0] for p in thin)))

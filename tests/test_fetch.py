@@ -85,6 +85,14 @@ def test_a_wall_becomes_title_only_with_its_reason(tmp_path):
     assert page.note == "different page: Before you continue to Docs"
 
 
+def test_a_page_behind_a_paywall_keeps_its_metadata_and_says_so(tmp_path):
+    head = '<meta property="og:description" content="Microbes warm a compost heap.">'
+    walled = html(paragraphs=2, head=head).replace("</article>", "<p>Subscribe to continue reading.</p></article>")
+    [page] = run(tmp_path, [score("https://docs.example.com/a")], serve(walled))
+    assert (page.status, page.depth, page.text) == ("ok", "metadata", None)
+    assert page.note == "walled: subscribe to continue"
+
+
 def test_nothing_beyond_the_title_is_title_only(tmp_path):
     [page] = run(tmp_path, [score("https://docs.example.com/a")], serve(html(paragraphs=0)))
     assert page.depth == "title"
@@ -206,7 +214,8 @@ def test_pages_whose_titles_disagree_stay_apart():
 def test_coverage_counts_depths_kinds_and_why_pages_are_title_only():
     pages = [
         stored("https://docs.example.com/1", kind="video"),
-        stored("https://docs.example.com/2", kind="video", text=None, metadata={"description": "d"}),
+        stored("https://docs.example.com/2", kind="video", text=None, metadata={"description": "d"},
+               note="walled: sign in to continue"),
         stored("https://docs.example.com/3", status="degraded", text=None, note="download failed: HTTP 403"),
         replace(stored("https://docs.example.com/4", status="degraded", text=None, note="blocked: captcha"),
                 domain="www.example.org"),
@@ -214,6 +223,7 @@ def test_coverage_counts_depths_kinds_and_why_pages_are_title_only():
     assert coverage(pages).splitlines() == [
         "Read 4 pages: 1 with text, 1 from metadata alone, 2 title only.",
         "Kinds: video 2",
+        "Walled, read from metadata alone: 1",
         "Title only, why: download failed 1 · blocked 1",
         "Title only, where: docs.example.com 1 · www.example.org 1",
     ]

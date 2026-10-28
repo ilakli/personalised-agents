@@ -18,17 +18,19 @@ PROMPT = """Summarise one page from a person's browsing history for their
 personal archive. Below is what could be read from it: its structured metadata
 and, when available, its text.
 
-First decide whether this is the page's real content, or something else: a
-cookie or consent notice, a sign-in or paywall prompt, a bot check, an error
-page, or bare site navigation.
+First decide whether this describes the item the person looked at, or only
+something in front of it: a cookie or consent notice, a sign-in or paywall
+prompt, a bot check, an error page, or bare site navigation. A page whose text
+is cut off by a paywall or sign-in is still usable when its title or metadata
+says what the item is; then summarise what is there.
 
-If it is real content, summarise it in 3-5 sentences. Lead with what the item
+If it is usable, summarise it in 3-5 sentences. Lead with what the item
 is (for example a book, a video, a product, a repository or an article) and
 who made it; then name the concrete topics, technologies or ideas it covers.
 Use only what is below; do not add information that is not there.
 
 Reply with JSON only: {{"usable": true, "summary": "..."}}, or
-{{"usable": false, "summary": ""}} when it is not real content.
+{{"usable": false, "summary": ""}} when nothing here describes the item itself.
 
 Title in the browser: {title}
 URL: {url}

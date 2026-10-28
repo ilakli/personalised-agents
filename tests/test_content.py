@@ -130,7 +130,7 @@ def test_an_empty_tab_title_cannot_disagree():
 
 
 def test_the_page_the_person_saw_passes():
-    assert check_page(parse_page(BOOK, URL), "Composting Basics by Ada Gardener | Shelfwise") is None
+    assert check_page(parse_page(BOOK, URL), "Composting Basics by Ada Gardener | Shelfwise", URL) is None
 
 
 def test_a_consent_page_is_a_different_page():
@@ -138,16 +138,49 @@ def test_a_consent_page_is_a_different_page():
         "<html><head><title>Before you continue to Tube</title></head><body>"
         "<p>We use cookies and data to deliver and maintain services.</p></body></html>"
     )
-    problem = check_page(parse_page(wall, URL), "Worm Bins in Ten Minutes - Tube")
+    problem = check_page(parse_page(wall, URL), "Worm Bins in Ten Minutes - Tube", URL)
     assert problem == "different page: Before you continue to Tube"
 
 
 def test_a_wall_behind_a_generic_tab_title_is_blocked():
     wall = "<html><head><title>Before you continue to Tube</title></head><body></body></html>"
-    assert check_page(parse_page(wall, URL), "Tube") == "blocked: before you continue"
+    assert check_page(parse_page(wall, URL), "Tube", URL) == "blocked: before you continue"
 
 
 def test_a_long_text_is_content_whatever_its_title():
     content = parse_page(article(title="Pourquoi le compost chauffe", paragraphs=12), URL)
     assert len(content.text) >= 2000
-    assert check_page(content, "Why Compost Heats Up") is None
+    assert check_page(content, "Why Compost Heats Up", URL) is None
+
+
+def test_the_site_name_alone_does_not_make_titles_agree():
+    assert not titles_agree("Feed | Example", ["Example Login, Sign in | Example"], site="docs.example.com")
+    assert titles_agree("Example", ["Before you continue to Example"], site="docs.example.com")
+
+
+def test_a_sign_in_page_on_the_same_site_is_a_different_page():
+    login = (
+        "<html><head><title>Example Login, Sign in | Example</title>"
+        '<meta property="og:description" content="Log in to keep in touch with people you know.">'
+        "</head><body><p>Sign in.</p></body></html>"
+    )
+    problem = check_page(parse_page(login, URL), "Feed | Example", "https://docs.example.com/feed")
+    assert problem == "different page: Example Login, Sign in | Example"
+
+
+PAYWALLED = """<html><head><title>Why Compost Heats Up | The Daily</title>
+<script type="application/ld+json">{"@type": "NewsArticle", "headline": "Why Compost Heats Up",
+ "author": {"@type": "Person", "name": "Ada Gardener"},
+ "description": "Microbes, not the sun, warm a compost heap."}</script>
+</head><body><article>
+<p>On a cold morning a well-built heap steams, and it is not the sun doing the work. Inside, a
+crowd of microbes is breaking down scraps and leaves, and the heat is a side effect of that work.</p>
+<p>Subscribe to continue reading. Already a subscriber? Sign in to continue.</p>
+</article></body></html>"""
+
+
+def test_a_paywalled_article_is_read_from_its_metadata():
+    content = parse_page(PAYWALLED, URL)
+    assert (content.wall, content.text, content.kind) == ("subscribe to continue", None, "article")
+    assert content.metadata["creator"] == ["Ada Gardener"]
+    assert check_page(content, "Why Compost Heats Up | The Daily", URL) is None
