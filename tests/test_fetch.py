@@ -282,6 +282,28 @@ def test_default_fetch_returns_the_html_and_where_it_ended(monkeypatch):
     )
 
 
+def test_default_fetch_resolves_a_relative_final_url(monkeypatch):
+    # urllib3 reports a relative redirect target as it was sent ("/watch?v=…").
+    monkeypatch.setattr(trafilatura, "fetch_response",
+                        lambda url, decode: Response(200, "<html>body</html>", "/b?x=1"))
+    assert default_fetch("https://docs.example.com/a").url == "https://docs.example.com/b?x=1"
+
+
+def test_default_fetch_gives_up_on_an_error_status_at_once(monkeypatch):
+    # trafilatura's own policy retries 429s and 5xx with a 15 s backoff: about
+    # two minutes per rate-limited page. A failed page is tried again next run.
+    import trafilatura.downloads
+
+    monkeypatch.setattr(trafilatura.downloads, "RETRY_STRATEGY", None)
+    monkeypatch.setattr(trafilatura, "fetch_response",
+                        lambda url, decode: Response(200, "<html>body</html>", url))
+    default_fetch("https://docs.example.com/a")
+    policy = trafilatura.downloads.RETRY_STRATEGY
+    for status in (429, 500, 503):
+        assert not policy.is_retry("GET", status, has_retry_after=True)
+    assert policy.redirect == 2  # redirects are still followed
+
+
 def test_page_records_serialise_to_json():
     record = stored("https://docs.example.com/a", metadata={"creator": ["Ada"]})
     assert json.loads(json.dumps(asdict(record)))["metadata"] == {"creator": ["Ada"]}

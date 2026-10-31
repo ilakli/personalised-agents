@@ -14,6 +14,7 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Collection, Sequence
+from urllib.parse import urljoin
 
 from personalised_agents.enrich.content import check_page, parse_page, titles_agree
 from personalised_agents.enrich.scoring import UrlScore
@@ -232,11 +233,20 @@ def load_pages(pages_dir: str | Path) -> list[PageRecord]:
 def default_fetch(url: str) -> Download:
     """Real network fetch: the page's HTML and the URL it ended at. Anything
     but a 200 with a body is a FetchFailedError (404/403/DNS/timeout/etc.)."""
-    from trafilatura import fetch_response
+    import trafilatura
+    import trafilatura.downloads
+    from urllib3.util import Retry
 
-    response = fetch_response(url, decode=True)
+    # trafilatura builds one retry policy for the process, retrying 429s and
+    # 5xx with a 15 s backoff: about two minutes per rate-limited page. Give
+    # up at once instead; a failed page is tried again on the next run.
+    trafilatura.downloads.RETRY_STRATEGY = Retry(
+        total=2, redirect=2, connect=0, status_forcelist=(), respect_retry_after_header=False,
+    )
+    response = trafilatura.fetch_response(url, decode=True)
     if response is None:
         raise FetchFailedError(f"download failed: {url}")
     if response.status != 200 or not response.html:
         raise FetchFailedError(f"HTTP {response.status}: {url}")
-    return Download(html=response.html, url=response.url or url)
+    # urllib3 reports a relative redirect target as it was sent.
+    return Download(html=response.html, url=urljoin(url, response.url or url))
