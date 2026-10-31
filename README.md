@@ -142,6 +142,7 @@ like every page it cannot read. When it finishes it prints what it got:
 Re-running `enrich --confirmed` keeps every page it has already read, with
 its summary, and reads again only new and title-only pages, so an
 interrupted run resumes and a corpus built before this upgrades in place.
+A page from an older corpus whose site no longer answers keeps what it had.
 
 `enrich --confirmed` also writes `data/corpus/clusters.json` (interest
 cluster membership). A corpus built before that file existed needs one

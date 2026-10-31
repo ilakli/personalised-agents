@@ -80,9 +80,22 @@ def write_page(page: PageRecord, pages_dir: Path) -> Path:
     return path
 
 
+def refreshed(page: PageRecord, item: UrlScore) -> PageRecord:
+    """A stored page with this run's title, visits, dwell and score."""
+    return replace(
+        page, title=item.title, visit_count=item.visit_count,
+        total_dwell_seconds=item.total_dwell_seconds, score=item.score,
+    )
+
+
 def read_page(
-    item: UrlScore, fetch_fn: Callable[[str], Download], *, now: datetime, log_path: Path
+    item: UrlScore, fetch_fn: Callable[[str], Download], *, now: datetime, log_path: Path,
+    previous: PageRecord | None = None,
 ) -> PageRecord:
+    """Download and read one page. When the download fails and an earlier
+    read of it had content, that read is kept as it was (an older
+    fetch_version, so a later run tries again): a site that now 404s or
+    rate-limits must not cost a page its text and summary."""
     page = PageRecord(
         url=item.url, title=item.title, domain=item.domain, text=None, status="ok",
         fetched_at=now.isoformat(), visit_count=item.visit_count,
@@ -94,6 +107,8 @@ def read_page(
     except Exception as error:  # noqa: BLE001 — any fetch failure is loggable
         with log_path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps({"url": item.url, "error": str(error)}) + "\n")
+        if previous and previous.status == "ok":
+            return refreshed(previous, item)
         return title_only(page, f"download failed: {error}")
     content = parse_page(download.html, download.url)
     problem = check_page(content, item.title, item.url)
@@ -117,7 +132,7 @@ def fetch_pages(
 ) -> list[PageRecord]:
     """Read the top pages into pages_dir. A page already read this way is kept
     with its summary; new URLs, title-only pages and older records are read
-    again. Each page is written as soon as it is read, so an interrupted run
+    again, and an older record whose download now fails keeps what it had. Each page is written as soon as it is read, so an interrupted run
     resumes; pages that turn out to be one item are merged at the end."""
     pages_dir = Path(pages_dir)
     log_path = Path(log_path)
@@ -129,15 +144,12 @@ def fetch_pages(
     for item in scores[:max_pages]:
         previous = stored.get(item.url)
         if previous and previous.status == "ok" and previous.fetch_version == FETCH_VERSION:
-            page = replace(
-                previous, title=item.title, visit_count=item.visit_count,
-                total_dwell_seconds=item.total_dwell_seconds, score=item.score,
-            )
+            page = refreshed(previous, item)
         else:
             if downloads and delay_seconds:
                 time.sleep(delay_seconds)
             downloads += 1
-            page = read_page(item, fetch_fn, now=now_fn(), log_path=log_path)
+            page = read_page(item, fetch_fn, now=now_fn(), log_path=log_path, previous=previous)
         write_page(page, pages_dir)
         pages.append(page)
 

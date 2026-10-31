@@ -96,7 +96,9 @@ today may be read by a later step.
 
 **Re-runs.** A page already read this way (`ok`, current `fetch_version`) is
 kept with its summary; new URLs, title-only pages and older records are read
-again. Each page is written as it is read, so an interrupted run resumes,
+again. An older record whose download now fails (a 404, a rate limit) keeps
+its text and summary and its old `fetch_version`, so a later run tries again;
+only a page that downloads and fails the check loses them. Each page is written as it is read, so an interrupted run resumes,
 and an existing corpus upgrades in place.
 
 **Duplicates.** Pages declaring the same canonical URL (`?t=31s` and

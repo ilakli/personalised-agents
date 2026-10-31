@@ -172,6 +172,33 @@ def test_title_only_pages_and_older_records_are_read_again(tmp_path):
     assert all(p.depth == "text" and p.summary is None for p in pages)
 
 
+def test_an_older_record_whose_download_fails_keeps_what_it_had(tmp_path):
+    # Upgrading a corpus re-reads every page; a site that now 404s or
+    # rate-limits must not cost a page its text and summary.
+    write_page(stored("https://docs.example.com/a", fetch_version=0), tmp_path / "pages")
+
+    def boom(url):
+        raise FetchFailedError("HTTP 429: " + url)
+
+    [page] = run(tmp_path, [score("https://docs.example.com/a", s=99, visits=3, dwell=33)], boom)
+    assert (page.status, page.text, page.summary) == ("ok", "old text", "Old summary.")
+    assert (page.score, page.visit_count, page.total_dwell_seconds) == (99, 3, 33)
+    assert page.fetch_version == 0  # so the next run tries the new reader again
+    assert load_pages(tmp_path / "pages")[0].summary == "Old summary."
+    log = [json.loads(l) for l in (tmp_path / "fetch_log.jsonl").read_text().splitlines()]
+    assert [entry["url"] for entry in log] == ["https://docs.example.com/a"]
+
+
+def test_an_older_record_that_now_reads_as_a_wall_becomes_title_only(tmp_path):
+    # Only a failed download keeps the old record: a page that downloads and
+    # fails the check was a wall all along.
+    write_page(stored("https://docs.example.com/a", title="Worm bins", fetch_version=0), tmp_path / "pages")
+    wall = html(title="Before you continue to Docs", paragraphs=1)
+    [page] = run(tmp_path, [score("https://docs.example.com/a", title="Worm bins")], serve(wall))
+    assert (page.depth, page.summary) == ("title", None)
+    assert page.note == "different page: Before you continue to Docs"
+
+
 def test_pages_with_one_canonical_merge_and_the_extra_file_goes(tmp_path):
     head = '<link rel="canonical" href="https://docs.example.com/watch?v=abc">'
     scores = [
