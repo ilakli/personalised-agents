@@ -146,3 +146,20 @@ def test_current_adapter_with_a_content_digest(tmp_path):
     assert info.sha256 == adapter_digest(directory)
     (directory / "adapter_model.safetensors").write_bytes(b"other")
     assert adapter_digest(directory) != info.sha256
+
+
+def test_cheatsheet_carries_the_style_and_changes_its_fingerprint():
+    args = ("Profile.", {1: "Likes boots."}, {1: "Boots"}, "Overall note.")
+    plain, styled = cheatsheet_text(*args), cheatsheet_text(*args, style="- Keep answers short.")
+    assert cheatsheet_text(*args, style=None) == plain
+    assert "How they like answers:\n- Keep answers short.\n\nUse this background only where" in styled
+    config = EvaluateConfig()
+    arm = lambda sheet: next(a for a in build_arms(config, cheatsheet=sheet, adapter=None) if a.name == "cheatsheet")
+    assert arm(plain).fingerprint != arm(styled).fingerprint
+    base = lambda sheet: next(a for a in build_arms(config, cheatsheet=sheet, adapter=None) if a.name == "base")
+    assert base(plain).fingerprint == base(styled).fingerprint
+
+
+def test_the_judges_background_never_holds_the_style():
+    args = ("Profile.", {1: "Likes boots."}, {1: "Boots"}, "Overall note.")
+    assert "How they like answers" not in background_text(*args)

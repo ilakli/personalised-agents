@@ -8,7 +8,9 @@ import personalised_agents.evaluate.cli as evaluate_cli
 from personalised_agents.cli import main
 from personalised_agents.config import MissingSecretError, load_config
 from personalised_agents.evaluate.evalset import load_evalset
-from personalised_agents.evaluate.planning import plan_run
+from personalised_agents.curate.store import Decision, append_decision
+from personalised_agents.evaluate.planning import load_context, plan_run
+from personalised_agents.taste.profile import StyleProfile, write_profile
 from personalised_agents.evaluate.store import EvalPaths, load_state, read_records, save_state
 from tests.eval_fakes import FakeBatchClient, FakeGenerator, page, write_corpus
 
@@ -414,6 +416,27 @@ def test_plan_run_counts_what_a_run_would_do(env):
     assert not plan_run(config, paths, evalset, gpt_available=False).has_work
     judge_batch = env.batch.submitted[-1]
     assert run.ctx.background in judge_batch[0]["params"]["system"][0]["text"]
+
+
+def test_the_cheatsheet_arm_is_told_the_reviewed_style_and_the_judge_is_not(env):
+    build_and_freeze(env)
+    profile = StyleProfile("style-1", {"length": "short"}, "- Keep answers short.")
+    write_profile(profile, env.tmp / "taste" / "profile.json")
+    append_decision(env.decisions, Decision("style-1", "style", "keep", "2026-11-01T00:00:00+00:00"))
+    config = load_config(env.config)
+    ctx = load_context(config, load_evalset(EvalPaths(env.eval).evalset))
+    assert ctx.style.axes == {"length": "short"}
+    cheatsheet = next(arm for arm in ctx.arms if arm.name == "cheatsheet")
+    assert profile.text in cheatsheet.system
+    assert profile.text not in ctx.background and "How they like answers" not in ctx.background
+
+
+def test_without_a_reviewed_style_the_context_has_none(env):
+    build_and_freeze(env)
+    ctx = load_context(load_config(env.config), load_evalset(EvalPaths(env.eval).evalset))
+    assert ctx.style is None
+    cheatsheet = next(arm for arm in ctx.arms if arm.name == "cheatsheet")
+    assert "How they like answers" not in cheatsheet.system
 
 
 def test_smoke_records_a_pass(env):

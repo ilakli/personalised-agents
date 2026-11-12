@@ -6,8 +6,10 @@ already in flight, and the estimate. Shared by the evaluate CLI and
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
 from personalised_agents.config import Config
+from personalised_agents.curate.store import load_effective_decisions
 from personalised_agents.evaluate.arms import (
     VLLM,
     AdapterInfo,
@@ -37,6 +39,8 @@ from personalised_agents.evaluate.runner import (
 )
 from personalised_agents.evaluate.sources import load_inputs
 from personalised_agents.evaluate.store import EvalPaths, read_records
+from personalised_agents.taste.pool import TastePaths
+from personalised_agents.taste.profile import StyleProfile, effective_style
 
 
 @dataclass
@@ -47,13 +51,16 @@ class Context:
     excluded: set[str]
     contamination_note: str | None
     background: str = ""  # what the cheat sheet tells the model; the judge's ground truth
+    style: StyleProfile | None = None  # told to the cheat sheet only, never to the judge
 
 
 def load_context(config: Config, evalset: Evalset) -> Context:
     inputs = load_inputs(config.enrich.corpus_dir, config.enrich.decisions_path,
                          holdout_fraction=config.synthesize.holdout_fraction)
     sources = (inputs.profile, inputs.cluster_narratives, inputs.cluster_labels, inputs.global_narrative)
-    sheet = cheatsheet_text(*sources)
+    style = effective_style(TastePaths(Path(config.taste.dir)),
+                            load_effective_decisions(config.enrich.decisions_path))
+    sheet = cheatsheet_text(*sources, style=style.text if style else None)
     adapter, reason = current_adapter(config.train.models_path)
     arms = build_arms(config.evaluate, cheatsheet=sheet, adapter=adapter)
     skipped = {"finetuned": reason} if adapter is None else {}
@@ -66,7 +73,7 @@ def load_context(config: Config, evalset: Evalset) -> Context:
                                           config.evaluate.contamination_threshold)
         else:
             note = f"contamination check skipped: no train.jsonl for run {adapter.run_id}"
-    return Context(arms, adapter, skipped, excluded, note, background_text(*sources))
+    return Context(arms, adapter, skipped, excluded, note, background_text(*sources), style)
 
 
 @dataclass

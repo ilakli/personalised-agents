@@ -22,7 +22,7 @@ CHEATSHEET_FRAMING = """Background about the user:
 
 {background}
 
-Use this background only where it genuinely changes the answer. Never invent personal details, history or preferences beyond what it says; if the question depends on something it does not cover, say you don't know. Do not mention that it was provided."""
+{style}Use this background only where it genuinely changes the answer. Never invent personal details, history or preferences beyond what it says; if the question depends on something it does not cover, say you don't know. Do not mention that it was provided."""
 
 THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL)
 
@@ -64,11 +64,15 @@ def cheatsheet_text(
     cluster_narratives: dict[int, str],
     cluster_labels: dict[int, str],
     global_narrative: str | None,
+    style: str | None = None,
 ) -> str:
     """The background as one system prompt: the control that tells "the
-    weights learned me" apart from "it was told about me"."""
+    weights learned me" apart from "it was told about me". The style, when
+    there is one, is told too, so the cheat sheet is not handicapped against
+    a model trained on style-matched answers. The judge never gets it."""
     return CHEATSHEET_FRAMING.format(
-        background=background_text(profile, cluster_narratives, cluster_labels, global_narrative))
+        background=background_text(profile, cluster_narratives, cluster_labels, global_narrative),
+        style=f"How they like answers:\n{style}\n\n" if style else "")
 
 
 def adapter_digest(path: Path) -> str:
