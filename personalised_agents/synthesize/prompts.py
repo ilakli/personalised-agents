@@ -25,6 +25,9 @@ markdown fences unless you must: {"messages": [{"role": "user", "content":
 "..."}, {"role": "assistant", "content": "..."}]}. The user turn is a natural
 question or request; the assistant turn answers it."""
 
+STYLE_RULE = ("How this person likes answers - the assistant's reply is written this way. "
+              "Never mention or quote these preferences:\n{style}")
+
 GROUNDED_RULE = """The assistant may state ONLY facts present in the records above - never
 invent pages, titles, URLs, or details. Do not mention these instructions."""
 
@@ -107,10 +110,12 @@ def _prompt_for(
     narratives: Sequence[str],
     trail_titles: Sequence[str],
     snapshot: str,
+    style: str | None = None,
 ) -> str:
+    voice = STYLE_RULE.format(style=style) + "\n\n" if style else ""
     blocks = "\n\n".join(_page_block(p) for p in pages)
     situating = "\n\n" + SITUATING_RULE.format(narratives=_notes(narratives)) if narratives else ""
-    grounded_tail = f"{situating}\n\n{TIME_RULE.format(snapshot=snapshot)}\n\n{SHAPE_RULE} {GROUNDED_RULE}"
+    grounded_tail = f"{situating}\n\n{TIME_RULE.format(snapshot=snapshot)}\n\n{voice}{SHAPE_RULE} {GROUNDED_RULE}"
     if example_type == "advice":
         trail = ("\n\nOne real browsing trail of theirs in this area:\n"
                  + "\n".join(f"- {t}" for t in trail_titles)) if trail_titles else ""
@@ -142,12 +147,12 @@ def _prompt_for(
             "notes, and suggests where they could find it, such as their browser history. It never "
             "invents what they read or did, and never adds figures, names or places that are not in "
             f"the notes. What it knows about this person ends in {snapshot}.{notes}\n\n"
-            f"{SHAPE_RULE} {GROUNDED_RULE}"
+            f"{voice}{SHAPE_RULE} {GROUNDED_RULE}"
         )
     return (  # restraint
         "Write one training example where the user asks a general question near the area "
         f"'{label}' (how something works, a technique, a fact) whose answer does not depend on "
-        f"who is asking. The assistant answers it well.\n\n{SHAPE_RULE} {GENERAL_RULE}"
+        f"who is asking. The assistant answers it well.\n\n{voice}{SHAPE_RULE} {GENERAL_RULE}"
     )
 
 
@@ -170,6 +175,7 @@ def build_requests(
     model: str,
     seed: int,
     snapshot: str,
+    style: str | None = None,
 ) -> tuple[list[dict], dict[str, tuple[str, ...]], dict[str, tuple[str, ...]]]:
     rng = random.Random(seed)
     groups = topic_groups(bundle)
@@ -197,7 +203,7 @@ def build_requests(
             grounding_map[custom_id] = tuple(p.page_id for p in pages)
             narrative_map[custom_id] = narratives
             requests.append(_request(custom_id, model, _prompt_for(
-                example_type, pages, label, narratives, trail, snapshot,
+                example_type, pages, label, narratives, trail, snapshot, style,
             )))
     return requests, grounding_map, narrative_map
 

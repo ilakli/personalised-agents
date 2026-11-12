@@ -212,3 +212,12 @@ def test_domains_match_whole_domains():
                                           user="Where can I watch it?", personal_terms=("x.com",))
     assert "personal-detail" in flags("restraint", "Post it on x.com for feedback.",
                                       user="Where should I share it?", personal_terms=("x.com",))
+
+
+def test_short_answers_are_not_flagged_when_the_person_wants_them_short():
+    messages = [{"role": "user", "content": "Which one?"},
+                {"role": "assistant", "content": "The first: it is warmer and you walk a lot in winter."}]
+    assert "short-answer" in validate_example("restraint", messages, [], {})[1]
+    assert "short-answer" not in validate_example("restraint", messages, [], {}, short_ok=True)[1]
+    tiny = [messages[0], {"role": "assistant", "content": "The first."}]
+    assert "short-answer" in validate_example("restraint", tiny, [], {}, short_ok=True)[1]

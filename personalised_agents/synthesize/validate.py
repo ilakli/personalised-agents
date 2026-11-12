@@ -113,6 +113,7 @@ def validate_example(
     *,
     narratives: Sequence[str] = (),
     personal_terms: Sequence[str] = (),
+    short_ok: bool = False,
 ) -> tuple[list[str], list[str]]:
     hard: list[str] = []
     flags: list[str] = []
@@ -160,7 +161,7 @@ def validate_example(
     assistant_text = str(messages[-1].get("content", ""))
     every_turn = " ".join(str(m.get("content", "")) for m in messages)
     if example_type != "honesty":
-        if len(assistant_text) < 200:
+        if len(assistant_text) < (40 if short_ok else 200):
             flags.append("short-answer")
         if TIME_RELATIVE.search(every_turn):
             flags.append("time-relative")

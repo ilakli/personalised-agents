@@ -9,6 +9,8 @@ from personalised_agents.enrich.fetch import PageRecord
 from personalised_agents.extract.records import HistoryRecord
 from personalised_agents.synthesize.inputs import CorpusBundle, snapshot_month
 from personalised_agents.synthesize.prompts import (
+    SHAPE_RULE,
+    STYLE_RULE,
     TYPES,
     build_requests,
     mix_counts,
@@ -187,3 +189,21 @@ def test_advice_trails_keep_only_on_topic_titles_capped_at_ten():
         assert not any(f"guide {i}" in line for line in lines for i in (7, 8, 9))
         checked += 1
     assert checked
+
+
+def test_style_reaches_every_example_type_just_before_the_shape_rule():
+    counts = {"advice": 1, "decision": 1, "honesty": 1, "restraint": 1}
+    requests, _, _ = build_requests(BUNDLE, counts, model="m", seed=7, snapshot="August 2026",
+                                    style="- Keep answers short.")
+    assert len(requests) == 4
+    for request in requests:
+        content = request["params"]["messages"][0]["content"]
+        rule = STYLE_RULE.format(style="- Keep answers short.")
+        assert rule in content and content.index(rule) < content.index(SHAPE_RULE)
+
+
+def test_no_style_leaves_prompts_unchanged():
+    counts = {"advice": 1, "decision": 1, "honesty": 1, "restraint": 1}
+    kw = dict(model="m", seed=7, snapshot="August 2026")
+    assert build_requests(BUNDLE, counts, **kw) == build_requests(BUNDLE, counts, style=None, **kw)
+    assert "How this person likes answers" not in str(build_requests(BUNDLE, counts, **kw)[0])
