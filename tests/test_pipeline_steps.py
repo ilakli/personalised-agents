@@ -26,10 +26,15 @@ from personalised_agents.pipeline.steps import (
     intent_step,
     modal_step,
     smoke_step,
+    style_step,
     synthesize_step,
+    taste_step,
     train_step,
 )
+from personalised_agents.taste.pool import TastePaths
+from personalised_agents.taste.profile import StyleProfile
 from tests.eval_fakes import make_evalset, page
+from tests.test_taste_pool import make_pair
 from tests.pipeline_fakes import (
     cluster_record,
     decision,
@@ -41,6 +46,8 @@ from tests.pipeline_fakes import (
     write_lines,
 )
 
+STYLE_DONE = Step("style", "style", "done")
+C = Cluster(0, "A", (), (), 0)
 CLUSTERS = [Cluster(0, "A", (), (), 0), Cluster(1, "B", (), (), 0)]
 
 
@@ -155,9 +162,10 @@ EVALSET_DONE = Step("evalset", "eval set", "done")
 EVALSET = make_evalset([(f"advice-0{i}", "advice", f"Q{i}?", []) for i in range(3)])
 
 
-def fake_run(plan=None, battles=(), checks=(), pending=None):
+def fake_run(plan=None, battles=(), checks=(), pending=None, style_checks=(), pending_style=None):
     return SimpleNamespace(plan=plan or {}, battles=list(battles), checks=list(checks),
-                           pending_judge=pending or {})
+                           pending_judge=pending or {}, style_checks=list(style_checks),
+                           pending_style=pending_style or {})
 
 
 def battle(first, second):
@@ -213,20 +221,20 @@ def test_modal_and_smoke_steps(tmp_path):
 def test_baselines_steps(tmp_path):
     config = make_config(tmp_path)
     assert baselines_step(snap(config, tmp_path, modal_ready=True),
-                          Step("evalset", "eval set", "review")).blocked_by == ["a frozen eval set"]
-    assert baselines_step(snap(config, tmp_path, modal_ready=False), EVALSET_DONE).blocked_by == ["Modal (connect it)"]
+                          Step("evalset", "eval set", "review"), STYLE_DONE).blocked_by == ["a frozen eval set"]
+    assert baselines_step(snap(config, tmp_path, modal_ready=False), EVALSET_DONE, STYLE_DONE).blocked_by == ["Modal (connect it)"]
     todo = baselines_step(snap(config, tmp_path, modal_ready=True, run_plan=fake_run(
         plan={"base": [1, 2], "finetuned": [3]},
-        battles=[battle("base", "cheatsheet"), battle("base", "finetuned")])), EVALSET_DONE)
+        battles=[battle("base", "cheatsheet"), battle("base", "finetuned")])), EVALSET_DONE, STYLE_DONE)
     assert (todo.state, todo.actions, todo.summary) == ("ready", ["evaluate-run"], "2 answers and 1 judgement to go")
     waiting = baselines_step(snap(config, tmp_path, modal_ready=True,
-                                  run_plan=fake_run(pending={"b-00000": {}})), EVALSET_DONE)
+                                  run_plan=fake_run(pending={"b-00000": {}})), EVALSET_DONE, STYLE_DONE)
     assert waiting.state == "ready" and "waiting to be collected" in waiting.summary
     ok = baselines_step(snap(config, tmp_path, modal_ready=True, run_plan=fake_run(),
-                             pretraining=(True, "OK: fine.")), EVALSET_DONE)
+                             pretraining=(True, "OK: fine.")), EVALSET_DONE, STYLE_DONE)
     assert (ok.state, ok.summary) == ("done", "pre-training check: OK")
     warn = baselines_step(snap(config, tmp_path, modal_ready=True, run_plan=fake_run(),
-                               pretraining=(False, "WARNING: weak.")), EVALSET_DONE)
+                               pretraining=(False, "WARNING: weak.")), EVALSET_DONE, STYLE_DONE)
     assert (warn.state, warn.summary) == ("review", "pre-training check: WARNING")
     assert "report.md" in warn.hint
 
@@ -239,8 +247,8 @@ EXPORT_DONE = Step("export", "export", "done")
 
 def test_synthesize_is_stale_only_when_older_than_intent(tmp_path):
     config = make_config(tmp_path)
-    assert synthesize_step(snap(config, tmp_path), Step("global", "global card", "review")).state == "blocked"
-    assert synthesize_step(snap(config, tmp_path), GLOBAL_DONE).actions == ["synthesize"]
+    assert synthesize_step(snap(config, tmp_path), Step("global", "global card", "review"), STYLE_DONE).state == "blocked"
+    assert synthesize_step(snap(config, tmp_path), GLOBAL_DONE, STYLE_DONE).actions == ["synthesize"]
     intent = Path(config.enrich.corpus_dir) / "intent.jsonl"
     write_lines(intent, 1)
     candidates = Path(config.synthesize.candidates_path)
@@ -248,9 +256,9 @@ def test_synthesize_is_stale_only_when_older_than_intent(tmp_path):
     candidates.write_text("".join(json.dumps({"example_type": "advice"}) + "\n" for _ in range(4)))
     same = intent.stat().st_mtime
     os.utime(candidates, (same, same))
-    assert synthesize_step(snap(config, tmp_path), GLOBAL_DONE).state == "done"
+    assert synthesize_step(snap(config, tmp_path), GLOBAL_DONE, STYLE_DONE).state == "done"
     touch_later(intent)
-    stale = synthesize_step(snap(config, tmp_path), GLOBAL_DONE)
+    stale = synthesize_step(snap(config, tmp_path), GLOBAL_DONE, STYLE_DONE)
     assert (stale.state, stale.actions) == ("stale", ["synthesize"])
     assert stale.summary == "4 candidates, older than the intent narratives"
 
@@ -370,7 +378,7 @@ def test_an_empty_candidates_file_is_no_candidates(tmp_path):
     candidates = Path(config.synthesize.candidates_path)
     candidates.parent.mkdir(parents=True, exist_ok=True)
     candidates.write_text("")
-    step = synthesize_step(snap(config, tmp_path), GLOBAL_DONE)
+    step = synthesize_step(snap(config, tmp_path), GLOBAL_DONE, STYLE_DONE)
     assert (step.state, step.summary, step.actions) == ("ready", "no candidates yet", ["synthesize"])
     assert examples_step(snap(config, tmp_path, selection=None), SYNTH_DONE).blocked_by == ["candidates (synthesize)"]
 
@@ -436,9 +444,86 @@ def test_candidates_of_old_example_types_make_synthesize_stale(tmp_path):
     candidates = Path(config.synthesize.candidates_path)
     candidates.write_text("".join(json.dumps({"example_type": t}) + "\n" for t in ("recall", "generic")))
     touch_later(candidates)
-    stale = synthesize_step(snap(config, tmp_path), GLOBAL_DONE)
+    stale = synthesize_step(snap(config, tmp_path), GLOBAL_DONE, STYLE_DONE)
     assert (stale.state, stale.actions) == ("stale", ["synthesize"])
     assert "old example types" in stale.summary
     candidates.write_text("".join(json.dumps({"example_type": t}) + "\n" for t in ("advice", "generic")))
     touch_later(candidates)
-    assert synthesize_step(snap(config, tmp_path), GLOBAL_DONE).state == "done"
+    assert synthesize_step(snap(config, tmp_path), GLOBAL_DONE, STYLE_DONE).state == "done"
+
+
+# -- taste and style --------------------------------------------------------------
+
+def test_taste_step_states(tmp_path):
+    config = make_config(tmp_path)
+    pair, held = make_pair(1), make_pair(2, holdout=True)
+    assert taste_step(snap(config, tmp_path, clusters=[])).state == "blocked"
+    fresh = taste_step(snap(config, tmp_path, clusters=[C], taste_pool=[], taste_pending=False))
+    assert (fresh.state, fresh.actions, fresh.summary) == ("ready", ["taste-build"], "no pairs yet")
+    assert taste_step(snap(config, tmp_path, keys=(), clusters=[C], taste_pool=[], taste_pending=False)).state == "blocked"
+    waiting = taste_step(snap(config, tmp_path, clusters=[C], taste_pending=True, taste_pool=[pair]))
+    assert (waiting.state, waiting.summary) == ("ready", "a pair batch is waiting to be collected")
+    picking = taste_step(snap(config, tmp_path, clusters=[C], taste_pool=[pair, held], taste_pending=False,
+                              taste_verdicts={pair.pair_id: "a"}, taste_open=[held], taste_states={"length": "capped"}))
+    assert (picking.state, picking.tab, picking.summary) == ("review", "taste", "1 picked · 1 to go at most")
+    done = taste_step(snap(config, tmp_path, clusters=[C], taste_pool=[pair], taste_pending=False,
+                           taste_verdicts={pair.pair_id: "a"}, taste_open=[], taste_states={"length": "short"}))
+    assert (done.state, done.summary) == ("done", "1 pick · length short")
+    none = taste_step(snap(config, tmp_path, clusters=[C], taste_pool=[pair], taste_pending=False,
+                           taste_verdicts={pair.pair_id: "a"}, taste_open=[], taste_states={"length": "capped"}))
+    assert none.summary == "1 pick · no clear preferences"
+
+
+def test_style_step_states(tmp_path):
+    config = make_config(tmp_path)
+    done_taste, profile = Step("taste", "taste", "done"), StyleProfile("a" * 64, {"length": "short"}, "- Short.")
+    other = StyleProfile("b" * 64, {"length": "detailed"}, "- Long.")
+    assert style_step(snap(config, tmp_path), Step("taste", "taste", "review")).state == "blocked"
+    step = lambda **f: style_step(snap(config, tmp_path, **f), done_taste)
+    assert step(stored_profile=None, derived_profile=profile).actions == ["taste-profile"]
+    assert step(stored_profile=other, derived_profile=profile).state == "stale"
+    assert step(stored_profile=profile, derived_profile=profile, style=None).tab == "style"
+    assert step(stored_profile=profile, derived_profile=profile, style=None).state == "review"
+    assert step(stored_profile=profile, derived_profile=profile, style=profile).state == "done"
+
+
+def test_baselines_and_synthesize_wait_for_the_style_profile(tmp_path):
+    config = make_config(tmp_path)
+    pending = Step("style", "style", "review")
+    base = baselines_step(snap(config, tmp_path, modal_ready=True), EVALSET_DONE, pending)
+    assert (base.state, base.blocked_by) == ("blocked", ["a reviewed style profile"])
+    synth = synthesize_step(snap(config, tmp_path), GLOBAL_DONE, pending)
+    assert (synth.state, synth.blocked_by) == ("blocked", ["a reviewed style profile"])
+
+
+def test_synthesize_is_stale_when_the_profile_was_reviewed_after_the_candidates(tmp_path):
+    config = make_config(tmp_path)
+    candidates = Path(config.synthesize.candidates_path)
+    candidates.parent.mkdir(parents=True, exist_ok=True)
+    candidates.write_text("".join(json.dumps({"example_type": "advice"}) + "\n" for _ in range(3)))
+    later = candidates.stat().st_mtime + 10
+    stale = synthesize_step(snap(config, tmp_path, style_reviewed_at=later), GLOBAL_DONE, STYLE_DONE)
+    assert (stale.state, stale.summary) == ("stale", "3 candidates, older than the style profile")
+    assert synthesize_step(snap(config, tmp_path, style_reviewed_at=None), GLOBAL_DONE, STYLE_DONE).state == "done"
+
+
+def test_style_checks_count_as_judgements_still_to_go(tmp_path):
+    config = make_config(tmp_path)
+    run = fake_run(style_checks=[("i", "base", "f", "tone"), ("i", "finetuned", "f", "tone")])
+    base = baselines_step(snap(config, tmp_path, modal_ready=True, run_plan=run), EVALSET_DONE, STYLE_DONE)
+    assert base.summary == "1 judgement to go"
+    waiting = baselines_step(snap(config, tmp_path, modal_ready=True,
+                                  run_plan=fake_run(pending_style={"b": {}})), EVALSET_DONE, STYLE_DONE)
+    assert waiting.state == "ready" and "waiting to be collected" in waiting.summary
+    adapter = AdapterInfo("run-1", tmp_path, "c" * 64)
+    fine = finetuned_step(snap(config, tmp_path, adapter=adapter, modal_ready=True, run_plan=run), EVALSET_DONE)
+    assert fine.summary == "1 judgement to go"
+
+
+def test_a_damaged_pool_blocks_the_taste_step_only(tmp_path):
+    config = make_config(tmp_path)
+    path = TastePaths(Path(config.taste.dir)).pool
+    path.parent.mkdir(parents=True)
+    path.write_text('{"pair_id": 1}\n', encoding="utf-8")
+    step = taste_step(snap(config, tmp_path, clusters=[C]))
+    assert step.state == "blocked" and "pool.jsonl" in step.blocked_by[0]

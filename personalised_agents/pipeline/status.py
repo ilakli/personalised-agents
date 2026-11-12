@@ -4,12 +4,14 @@ Snapshot; never runs anything, never reaches a network."""
 
 from __future__ import annotations
 
+import math
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Mapping
 
 from personalised_agents.config import Config
 from personalised_agents.evaluate.costs import estimate_drafting
+from personalised_agents.taste.prompts import estimate_pool
 from personalised_agents.pipeline.actions import ACTIONS, KEY_ENV
 from personalised_agents.pipeline.snapshot import Snapshot
 from personalised_agents.pipeline.steps import (
@@ -28,7 +30,9 @@ from personalised_agents.pipeline.steps import (
     intent_step,
     modal_step,
     smoke_step,
+    style_step,
     synthesize_step,
+    taste_step,
     train_step,
 )
 
@@ -41,6 +45,8 @@ REVIEW_TITLES = {
     "evalset": "Edit the eval draft, then freeze it",
     "baselines": "Read the pre-training check",
     "examples": "Review flagged examples",
+    "taste": "Pick between answers",
+    "style": "Review your style profile",
 }
 WHY = {
     "extract": "Everything starts from your browser history; nothing leaves the machine.",
@@ -49,6 +55,8 @@ WHY = {
     "intent": "They feed the cheat sheet and the training data.",
     "global": "The eval questions and the cheat sheet build on this card.",
     "evalset": "The benchmark is frozen before any fine-tuned answer exists.",
+    "taste": "About fifty quick picks teach the model how you like to be answered.",
+    "style": "This text is given to the training examples and the cheat sheet; edit it until it sounds like you.",
     "modal": "The open-weight arms run on a rented GPU there.",
     "smoke": "Two cheap answers prove the Modal setup before a full run.",
     "baselines": "The pre-training check says whether the benchmark can detect personalisation, before you pay for training.",
@@ -68,11 +76,13 @@ def build_steps(s: Snapshot) -> list[tuple[str, str, list[Step]]]:
     intent = intent_step(s)
     global_card = global_step(s, intent)
     evalset = evalset_step(s, global_card)
-    synthesize = synthesize_step(s, global_card)
+    taste = taste_step(s)
+    style = style_step(s, taste)
+    synthesize = synthesize_step(s, global_card, style)
     export = export_step(s, synthesize)
     steps = {
         "curate": [extract, domains, corpus, intent, global_card],
-        "evals": [evalset, modal_step(s), smoke_step(s), baselines_step(s, evalset)],
+        "evals": [evalset, taste, style, modal_step(s), smoke_step(s), baselines_step(s, evalset, style)],
         "train": [synthesize, examples_step(s, synthesize), export, train_step(s, export)],
         "compare": [adapter_smoke_step(s), finetuned_step(s, evalset)],
     }
@@ -128,6 +138,10 @@ def _cost(s: Snapshot, action_id: str) -> str | None:
         return f"~${estimate_drafting(sum(e.family_counts.values()), e):.2f}"
     if action_id == "evaluate-run" and s.run_plan is not None:
         return f"~${s.run_plan.estimate.total:.2f}"
+    if action_id == "taste-build":
+        t = s.config.taste
+        n = 5 * math.ceil((t.narrow_per_axis + t.holdout_per_axis) * t.overgenerate)
+        return f"~${estimate_pool(n, e):.2f}"
     if action_id == "train" and s.train_estimate is not None:
         return f"~${s.train_estimate:.2f}"
     return None

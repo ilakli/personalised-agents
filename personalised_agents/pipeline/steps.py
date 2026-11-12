@@ -213,6 +213,43 @@ def evalset_step(s: Snapshot, global_card: Step) -> Step:
     return _with_key(s, "evalset", title, "ready", "evaluate-build", "anthropic", "not drafted yet")
 
 
+@_guarded("taste")
+def taste_step(s: Snapshot) -> Step:
+    title = "taste"
+    if not s.clusters:
+        return _blocked("taste", title, "clusters (corpus)")
+    if s.taste_pending:
+        return _with_key(s, "taste", title, "ready", "taste-build", "anthropic",
+                         "a pair batch is waiting to be collected")
+    if not s.taste_pool:
+        return _with_key(s, "taste", title, "ready", "taste-build", "anthropic", "no pairs yet")
+    decided = len(s.taste_verdicts)
+    if s.taste_open:
+        return Step("taste", title, "review",
+                    summary=f"{decided} picked · {len(s.taste_open)} to go at most", tab="taste")
+    settled = [f"{axis} {side}" for axis, side in s.taste_states.items() if side not in ("open", "capped")]
+    return Step("taste", title, "done",
+                summary=f"{_n(decided, 'pick')} · " + (", ".join(settled) or "no clear preferences"),
+                tab="taste")
+
+
+@_guarded("style")
+def style_step(s: Snapshot, taste: Step) -> Step:
+    title = "style"
+    if taste.state != "done":
+        return _blocked("style", title, "your picks (taste)")
+    stored = s.stored_profile
+    if stored is None:
+        return Step("style", title, "ready", summary="not drafted yet", actions=["taste-profile"])
+    derived = s.derived_profile
+    if derived is None or stored.profile_id != derived.profile_id:
+        return Step("style", title, "stale", summary="your picks changed since the profile was drafted",
+                    actions=["taste-profile"])
+    if s.style is None:
+        return Step("style", title, "review", summary="1 profile to review", tab="style")
+    return Step("style", title, "done", summary="reviewed", tab="style")
+
+
 @_guarded("modal")
 def modal_step(s: Snapshot) -> Step:
     if s.modal_ready:
@@ -242,28 +279,31 @@ def _to_go(missing: int, judgements: int) -> str:
 
 
 def _waiting(summary: str, run) -> str:
-    if not run.pending_judge:
+    if not (run.pending_judge or run.pending_style):
         return summary
     note = "a judge batch is waiting to be collected"
     return f"{summary} · {note}" if summary else note
 
 
 @_guarded("baselines")
-def baselines_step(s: Snapshot, evalset: Step) -> Step:
+def baselines_step(s: Snapshot, evalset: Step, style: Step) -> Step:
     title = "baselines"
     needs = []
     if evalset.state != "done":
         needs.append("a frozen eval set")
     if not s.modal_ready:
         needs.append("Modal (connect it)")
+    if style.state != "done":
+        needs.append("a reviewed style profile")
     if needs:
         return _blocked("baselines", title, *needs)
     run = s.run_plan
     names = {"base", "cheatsheet"} | ({"gpt"} if s.has_key("openai") else set())
     missing = sum(len(run.plan.get(name, [])) for name in names)
     judgements = (sum(1 for b in run.battles if b.first in names and b.second in names)
-                  + sum(1 for c in run.checks if c[1] in names))
-    if missing or judgements or run.pending_judge:
+                  + sum(1 for c in run.checks if c[1] in names)
+                  + sum(1 for c in run.style_checks if c[1] in names))
+    if missing or judgements or run.pending_judge or run.pending_style:
         return _with_key(s, "baselines", title, "ready", "evaluate-run", "anthropic",
                          _waiting(_to_go(missing, judgements), run))
     check = s.pretraining
@@ -279,10 +319,15 @@ def baselines_step(s: Snapshot, evalset: Step) -> Step:
 # -- phase 3: train ------------------------------------------------------------------
 
 @_guarded("synthesize")
-def synthesize_step(s: Snapshot, global_card: Step) -> Step:
+def synthesize_step(s: Snapshot, global_card: Step, style: Step) -> Step:
     title = "synthesize"
+    needs = []
     if global_card.state != "done":
-        return _blocked("synthesize", title, "a reviewed global card")
+        needs.append("a reviewed global card")
+    if style.state != "done":
+        needs.append("a reviewed style profile")
+    if needs:
+        return _blocked("synthesize", title, *needs)
     count = s.candidates_count
     if not count:
         return _with_key(s, "synthesize", title, "ready", "synthesize", "anthropic", "no candidates yet")
@@ -292,6 +337,10 @@ def synthesize_step(s: Snapshot, global_card: Step) -> Step:
     if _newer(s, s.intent_path, s.candidates_path):
         return _with_key(s, "synthesize", title, "stale", "synthesize", "anthropic",
                          f"{_n(count, 'candidate')}, older than the intent narratives")
+    reviewed = s.style_reviewed_at
+    if reviewed is not None and reviewed > (s.mtime(s.candidates_path) or 0):
+        return _with_key(s, "synthesize", title, "stale", "synthesize", "anthropic",
+                         f"{_n(count, 'candidate')}, older than the style profile")
     return Step("synthesize", title, "done", summary=_n(count, "candidate"))
 
 
@@ -376,8 +425,9 @@ def finetuned_step(s: Snapshot, evalset: Step) -> Step:
     run = s.run_plan
     missing = len(run.plan.get("finetuned", []))
     judgements = (sum(1 for b in run.battles if "finetuned" in (b.first, b.second))
-                  + sum(1 for c in run.checks if c[1] == "finetuned"))
-    if missing or judgements or run.pending_judge:
+                  + sum(1 for c in run.checks if c[1] == "finetuned")
+                  + sum(1 for c in run.style_checks if c[1] == "finetuned"))
+    if missing or judgements or run.pending_judge or run.pending_style:
         return _with_key(s, "finetuned", title, "ready", "evaluate-run", "anthropic",
                          _waiting(_to_go(missing, judgements), run))
     return Step("finetuned", title, "done", summary=s.leaderboard_line or "judged")
