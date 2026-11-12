@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { join } from "node:path";
 import { domainsQueue, examplesQueue, intentQueue, pagesQueue } from "./queue";
+import { styleQueue, tasteQueue } from "./taste";
 import { keyPresence } from "./keys";
 import { hostGuard, tokenGuard } from "./security";
 import { appendDecision, type Decision } from "./store";
@@ -11,7 +12,10 @@ const REVIEW_VERDICTS: Record<string, Set<string>> = {
   pages: new Set(["keep", "veto", "undecided"]),
   examples: new Set(["keep", "edit", "reject", "undecided"]),
   intent: new Set(["keep", "edit", "reject", "undecided"]),
+  taste: new Set(["a", "b", "neither", "undecided"]),
+  style: new Set(["keep", "edit", "undecided"]),
 };
+const nonBlank = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
 const REASON_CODES = new Set(["hallucinated", "generic", "wrong-tone", "bad-grounding", "other"]);
 const HEX64 = /^[0-9a-f]{64}$/;
 const MAX_BODY_BYTES = 1_000_000;
@@ -26,8 +30,13 @@ function validDecision(d: unknown): d is Decision {
     typeof x.verdict === "string" && REVIEW_VERDICTS[x.mode].has(x.verdict) &&
     typeof x.ts === "string" && !Number.isNaN(Date.parse(x.ts));
   if (!basic) return false;
+  if (x.mode === "taste" && x.verdict === "neither") {
+    const p = x.payload as Record<string, unknown> | undefined | null;
+    return (p?.base === "a" || p?.base === "b") && nonBlank(p?.text);
+  }
   if (x.verdict === "edit") {
     const payload = x.payload as Record<string, unknown> | undefined;
+    if (x.mode === "style") return nonBlank(payload?.text);
     if (x.mode === "intent") {
       return typeof payload?.narrative === "string" && payload.narrative.trim().length > 0;
     }
@@ -80,6 +89,8 @@ export function makeApp(options: {
     if (mode === "pages") return c.json(pagesQueue(dataDir));
     if (mode === "examples") return c.json(examplesQueue(dataDir));
     if (mode === "intent") return c.json(intentQueue(dataDir));
+    if (mode === "taste") return c.json(tasteQueue(dataDir));
+    if (mode === "style") return c.json(styleQueue(dataDir));
     return c.text("unknown mode", 404);
   });
 
@@ -106,7 +117,12 @@ export function makeApp(options: {
     }
     const path = join(dataDir, "decisions.jsonl");
     for (const d of decisions) {
-      const payload = d.verdict === "edit"
+      const p = d.payload as Record<string, string> | null | undefined;
+      const payload = d.mode === "taste" || d.mode === "style"
+        ? d.mode === "taste" && d.verdict === "neither" ? { base: p!.base, text: p!.text }
+          : d.mode === "style" && d.verdict === "edit" ? { text: p!.text }
+          : null
+        : d.verdict === "edit"
         ? d.mode === "intent"
           ? { narrative: (d.payload as { narrative: string }).narrative }
           : {
