@@ -1,7 +1,7 @@
 from personalised_agents.cli import build_parser
 from personalised_agents.pipeline.actions import ACTIONS, KEY_ENV
 
-PROMPTING = {"evaluate-build", "evaluate-rebuild", "evaluate-smoke", "evaluate-run", "train"}
+PROMPTING = {"evaluate-build", "evaluate-rebuild", "evaluate-smoke", "evaluate-run", "train", "taste-build"}
 
 
 def test_every_action_is_a_real_command_that_accepts_its_confirm_flag():
@@ -46,3 +46,11 @@ def test_to_dict_carries_everything_the_tab_needs_and_a_cost_override():
 def test_drafting_discloses_the_narratives_it_sends():
     for action_id in ("evaluate-build", "evaluate-rebuild"):
         assert "reviewed narratives" in ACTIONS[action_id].sends
+
+
+def test_taste_actions():
+    assert ACTIONS["taste-build"].command == "uv run personalised-agents taste --build"
+    assert ACTIONS["taste-build"].confirm_flag == "--yes"
+    assert ACTIONS["taste-build"].keys == ("anthropic",)
+    assert ACTIONS["taste-profile"].command == "uv run personalised-agents taste --profile"
+    assert ACTIONS["taste-profile"].confirm_flag is None

@@ -88,7 +88,7 @@ def test_status_follows_a_real_curate_tree(tmp_path):
     assert curate["state"] == "review"
     assert [s["state"] for s in curate["steps"]] == ["done", "done", "done", "review", "blocked"]
     assert status["phases"][1]["state"] == "blocked"
-    assert set(status["actions"]) == {"modal-connect"}
+    assert set(status["actions"]) == {"modal-connect", "taste-build"}
 
 
 def test_render_text_lists_next_phases_and_keys(tmp_path):
@@ -145,3 +145,24 @@ def test_status_blocks_the_step_whose_file_is_unreadable(tmp_path):
     assert "a readable" in domains["blocked_by"][0] and "decisions.jsonl" in domains["blocked_by"][0]
     assert status["phases"][0]["summary"].startswith("domains: needs a readable")
     assert "decisions.jsonl" in render_text(status)
+
+
+def test_the_evals_phase_lists_taste_and_style_and_a_taste_review_comes_next():
+    from personalised_agents.pipeline.snapshot import Snapshot
+    from personalised_agents.pipeline.status import build_steps
+    from tests.pipeline_fakes import snap
+    from tests.test_taste_pool import make_pair
+    import tempfile
+    root = Path(tempfile.mkdtemp())
+    config = make_config(root)
+    pair = make_pair(1)
+    s = snap(config, root, clusters=[object()], taste_pool=[pair], taste_pending=False,
+             taste_verdicts={}, taste_open=[pair], taste_states={"length": "open"})
+    phases = build_steps(s)
+    evals = next(steps for phase_id, _, steps in phases if phase_id == "evals")
+    assert [step.id for step in evals] == ["evalset", "taste", "style", "modal", "smoke", "baselines"]
+    phases = [(p, t, [st for st in steps if st.id == "taste"]) for p, t, steps in phases if p == "evals"]
+    assert find_next(phases, {}) == {"phase": "evals", "step": "taste", "kind": "review",
+                                     "title": "Pick between answers", "summary": "0 picked · 1 to go at most",
+                                     "why": "About fifty quick picks teach the model how you like to be answered.",
+                                     "action": None, "tab": "taste", "hint": None}

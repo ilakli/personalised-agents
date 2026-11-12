@@ -30,6 +30,15 @@ from personalised_agents.evaluate.store import EvalPaths, load_state, read_recor
 from personalised_agents.export.cli import select_from_files
 from personalised_agents.export.exporter import ExportResult
 from personalised_agents.pipeline.actions import KEY_ENV
+from personalised_agents.taste.narrowing import axis_states, open_pairs, taste_verdicts
+from personalised_agents.taste.pool import Pair, TastePaths, read_pool
+from personalised_agents.taste.profile import (
+    StyleProfile,
+    derive_profile,
+    effective_style,
+    read_profile,
+    style_reviewed_at,
+)
 from personalised_agents.train.dataset import estimate_cost, load_dataset, split_rows
 from personalised_agents.train.runs import Registry, RegistryError, load_registry
 
@@ -72,6 +81,7 @@ class Snapshot:
         self.candidates_path = Path(config.synthesize.candidates_path)
         self.dataset_path = Path(config.synthesize.dataset_path)
         self.eval_paths = EvalPaths(Path(config.evaluate.eval_dir))
+        self.taste_paths = TastePaths(Path(config.taste.dir))
         for name, value in (facts or {}).items():
             self.__dict__[name] = value  # presets a cached_property
 
@@ -175,6 +185,48 @@ class Snapshot:
             return float(json.loads(paths.manifest.read_text(encoding="utf-8"))["holdout_fraction"])
         except (ValueError, KeyError, TypeError):
             return None
+
+    @cached_property
+    def taste_pool(self) -> list[Pair]:
+        with reading(self.taste_paths.pool):
+            return read_pool(self.taste_paths.pool)
+
+    @cached_property
+    def taste_pending(self) -> bool:
+        with reading(self.taste_paths.state):
+            return pending_meta(self.taste_paths.state, "pool") is not None
+
+    @cached_property
+    def taste_verdicts(self) -> dict[str, str]:
+        return taste_verdicts(self.decisions, self.taste_pool)
+
+    @cached_property
+    def taste_open(self) -> list[Pair]:
+        return open_pairs(self.taste_pool, self.taste_verdicts)
+
+    @cached_property
+    def taste_states(self) -> dict[str, str]:
+        return axis_states(self.taste_pool, self.taste_verdicts)
+
+    @cached_property
+    def stored_profile(self) -> StyleProfile | None:
+        with reading(self.taste_paths.profile):
+            return read_profile(self.taste_paths.profile)
+
+    @cached_property
+    def derived_profile(self) -> StyleProfile | None:
+        return derive_profile(self.taste_pool, self.taste_verdicts,
+                              short_max_words=self.config.taste.short_max_words)
+
+    @cached_property
+    def style(self) -> StyleProfile | None:
+        with reading(self.taste_paths.profile):
+            return effective_style(self.taste_paths, self.decisions)
+
+    @cached_property
+    def style_reviewed_at(self) -> float | None:
+        with reading(self.taste_paths.profile):
+            return style_reviewed_at(self.taste_paths, self.decisions)
 
     @cached_property
     def smoke(self) -> dict | None:
