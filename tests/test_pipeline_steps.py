@@ -527,3 +527,10 @@ def test_a_damaged_pool_blocks_the_taste_step_only(tmp_path):
     path.write_text('{"pair_id": 1}\n', encoding="utf-8")
     step = taste_step(snap(config, tmp_path, clusters=[C]))
     assert step.state == "blocked" and "pool.jsonl" in step.blocked_by[0]
+
+
+def test_waiting_names_the_batches_that_are_pending():
+    from personalised_agents.pipeline.steps import _waiting
+    assert _waiting("", fake_run(pending={"j": {}})) == "a judge batch is waiting to be collected"
+    assert _waiting("", fake_run(pending={"j": {}}, pending_style={"s": {}})) == \
+        "judge and style batches are waiting to be collected"
