@@ -473,3 +473,53 @@ def test_an_eval_set_with_old_families_is_refused_cleanly(env, capsys):
     assert "old question families (interest)" in err and "evaluate --build --force" in err
     assert evaluate(env, "--report") == 1
     assert env.batch.submitted == []
+
+
+# -- style checks ----------------------------------------------------------------
+
+def review_style(env, axes):
+    write_profile(StyleProfile("style-1", axes, "- Be blunt."), env.tmp / "taste" / "profile.json")
+    append_decision(env.decisions, Decision("style-1", "style", "keep", "2026-11-01T00:00:00+00:00"))
+
+
+def style_submissions(env):
+    return [b for b in env.batch.submitted if b[0]["custom_id"].startswith("s-")]
+
+
+def test_evaluate_scores_style_and_writes_the_records(env, capsys):
+    build_and_freeze(env)
+    review_style(env, {"tone": "blunt", "length": "short"})
+    assert evaluate(env, "--yes") == 0
+    paths = EvalPaths(env.eval)
+    records = read_records(paths.style)
+    assert records and all(r["kind"] == "style" and r["axis"] == "tone" for r in records)
+    assert len(records) == 16
+    assert "style checks" in capsys.readouterr().out
+    config = load_config(env.config)
+    run = plan_run(config, paths, load_evalset(paths.evalset), gpt_available=False)
+    assert run.style_checks == []
+
+
+def test_evaluate_without_a_profile_plans_no_style_checks(env):
+    build_and_freeze(env)
+    assert evaluate(env, "--yes") == 0
+    assert not EvalPaths(env.eval).style.exists()
+    assert style_submissions(env) == []
+
+
+def test_an_interrupted_style_batch_is_collected_not_resent(env):
+    build_and_freeze(env)
+    review_style(env, {"tone": "blunt"})
+    assert evaluate(env, "--yes") == 0  # answers and judging done; style done too
+    paths = EvalPaths(env.eval)
+    paths.style.unlink()
+    state = load_state(paths.state)
+    state.get("batches", {}).pop("style", None)
+    save_state(paths.state, state)
+    env.batch.submitted.clear()
+    env.batch.interrupt_wait = True
+    assert evaluate(env, "--yes") == 130
+    assert len(style_submissions(env)) == 1
+    assert evaluate(env, "--yes") == 0
+    assert len(style_submissions(env)) == 1
+    assert len(read_records(paths.style)) == 16

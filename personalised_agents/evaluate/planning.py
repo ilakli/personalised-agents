@@ -30,6 +30,12 @@ from personalised_agents.evaluate.judge import (
     plan_battles,
     plan_confab,
 )
+from personalised_agents.evaluate.style import (
+    StyleCheck,
+    done_style,
+    pending_style,
+    plan_style_checks,
+)
 from personalised_agents.evaluate.runner import (
     contaminated_items,
     current_answers,
@@ -85,13 +91,15 @@ class RunPlan:
     battles: list[Battle]
     checks: list[tuple[str, str, str]]
     pending_judge: dict
+    style_checks: list[StyleCheck]
+    pending_style: dict
     vllm_count: int
     gpt_count: int
     estimate: RunEstimate
 
     @property
     def has_work(self) -> bool:
-        return bool(self.plan or self.battles or self.checks)
+        return bool(self.plan or self.battles or self.checks or self.style_checks)
 
 
 def plan_run(config: Config, paths: EvalPaths, evalset: Evalset, *, gpt_available: bool) -> RunPlan:
@@ -117,8 +125,17 @@ def plan_run(config: Config, paths: EvalPaths, evalset: Evalset, *, gpt_availabl
     battles = plan_battles(evalset, projected, ctx.arms, excluded={"finetuned": ctx.excluded},
                            done=done_battles | in_flight_battles)
     checks = plan_confab(evalset, projected, ctx.arms, done=done_checks | in_flight_checks)
+    axes = ctx.style.axes if ctx.style else {}
+    done = done_style(read_records(paths.style), evalset.sha256, e.style_model)
+    pending_style_meta = pending_meta(paths.state, "style") or {}
+    # Answers still to be generated count too (placeholder text), so the run shows its full cost.
+    coming = {key: {"text": "(to be generated)"} if not answer["text"] else answer
+              for key, answer in projected.items()}
+    style_checks = plan_style_checks(evalset, coming, ctx.arms, axes,
+                                     done=done | pending_style(pending_style_meta))
     estimate = estimate_run(vllm_answers=vllm_count, gpt_answers=gpt_count,
                             battles=len(battles), confab_checks=len(checks), config=e,
+                            style_checks=len(style_checks),
                             background_tokens=len(ctx.background) // 4)  # ~4 characters a token
     return RunPlan(evalset, ctx, answers, plan, battles, checks, pending_judge,
-                   vllm_count, gpt_count, estimate)
+                   style_checks, pending_style_meta, vllm_count, gpt_count, estimate)

@@ -165,6 +165,8 @@ class FakeBatchClient:
             custom_id = request["custom_id"]
             if custom_id.startswith("b-"):
                 texts[custom_id] = json.dumps(self.verdict)
+            elif custom_id.startswith("s-"):
+                texts[custom_id] = json.dumps({"side": "1"})
             elif custom_id.startswith("c-"):
                 content = request["params"]["messages"][0]["content"]
                 key = "personal_details" if '"personal_details"' in content else "claims_recall"

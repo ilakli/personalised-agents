@@ -68,6 +68,12 @@ from personalised_agents.evaluate.planning import Context, load_context, plan_ru
 from personalised_agents.evaluate.report import ReportData, build_report
 from personalised_agents.evaluate.runner import current_answers, request_seed, run_generation
 from personalised_agents.evaluate.sources import FAMILIES, SourceSpec, draw_sources, load_inputs
+from personalised_agents.evaluate.style import (
+    build_style_batch,
+    done_style,
+    plan_style_checks,
+    style_records,
+)
 from personalised_agents.evaluate.store import EvalPaths, append_records, read_records, save_state
 from personalised_agents.train.runs import LockHeld, TrainLock
 
@@ -288,8 +294,11 @@ def _evaluate(args: argparse.Namespace, config: Config, paths: EvalPaths) -> int
         for name, requests in plan.items():
             print(f"  generate {len(requests):>4} answers: {name}")
         print(f"  judge    {len(battles):>4} battles + {len(checks)} yes/no checks ({e.judge_model})")
+        if run.style_checks:
+            print(f"  score    {len(run.style_checks):>4} style checks ({e.style_model})")
         print(f"Cost: ~${estimate.total:.2f} (Modal ~${estimate.modal_usd:.2f}, OpenAI "
-              f"~${estimate.gpt_usd:.2f}, Claude ~${estimate.judge_usd:.2f}; an estimate)")
+              f"~${estimate.gpt_usd:.2f}, Claude ~${estimate.judge_usd + estimate.style_usd:.2f}; "
+              "an estimate)")
         destinations = []
         if run.vllm_count:
             extra = "".join([", the cheat sheet" if "cheatsheet" in plan else "",
@@ -300,14 +309,16 @@ def _evaluate(args: argparse.Namespace, config: Config, paths: EvalPaths) -> int
         if battles or checks:
             destinations.append("Anthropic: questions, ground truth, answers and your profile and "
                                 "narratives (the judge's background)")
+        elif run.style_checks:
+            destinations.append("Anthropic: questions and answers (style checks)")
         print("Sends to " + "; ".join(destinations) + ".")
-        if run.pending_judge:
+        if run.pending_judge or run.pending_style:
             print("Also collecting the Claude batch an interrupted run left pending "
                   "(already paid for).")
         if not args.yes and not _confirm("Go ahead? [y/N] "):
             print("Nothing sent.")
             return 0
-    elif run.pending_judge:
+    elif run.pending_judge or run.pending_style:
         print("Collecting the Claude batch an interrupted run left pending (already paid for).")
     else:
         print("Nothing new to generate or judge.")
@@ -315,6 +326,7 @@ def _evaluate(args: argparse.Namespace, config: Config, paths: EvalPaths) -> int
     if plan:
         _generate(config, paths, evalset, ctx, plan)
     _judge(client, config, paths, evalset, ctx)
+    _style(client, config, paths, evalset, ctx)
     return _write_report(config, paths, evalset, ctx)
 
 
@@ -357,6 +369,28 @@ def _judge(client, config: Config, paths: EvalPaths, evalset: Evalset, ctx: Cont
         texts, meta = run_batch(client, paths.state, "judge", requests, meta)
         append_records(paths.judgments, judgment_records(texts, meta, now=_now))
         clear_batch(paths.state, "judge")
+        if pending is None:
+            return
+
+
+def _style(client, config: Config, paths: EvalPaths, evalset: Evalset, ctx: Context) -> None:
+    """Collect a pending style batch, then check whatever is still unchecked."""
+    e = config.evaluate
+    axes = ctx.style.axes if ctx.style else {}
+    for _ in range(2):
+        pending = pending_meta(paths.state, "style")
+        if pending is None:
+            answers = current_answers(read_records(paths.answers), evalset.sha256, ctx.arms)
+            done = done_style(read_records(paths.style), evalset.sha256, e.style_model)
+            checks = plan_style_checks(evalset, answers, ctx.arms, axes, done=done)
+            if not checks:
+                return
+            requests, meta = build_style_batch(checks, evalset, answers, model=e.style_model)
+        else:
+            requests, meta = [], pending
+        texts, meta = run_batch(client, paths.state, "style", requests, meta)
+        append_records(paths.style, style_records(texts, meta, now=_now))
+        clear_batch(paths.state, "style")
         if pending is None:
             return
 

@@ -38,6 +38,10 @@ class EvalPaths:
         return self.root / "judgments.jsonl"
 
     @property
+    def style(self) -> Path:
+        return self.root / "style.jsonl"
+
+    @property
     def state(self) -> Path:
         return self.root / "state.json"
 
