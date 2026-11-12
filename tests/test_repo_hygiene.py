@@ -76,3 +76,16 @@ def test_readme_describes_the_four_knows_you_task_types():
     for word in ("advice", "decision", "honesty", "restraint"):
         assert word in readme
     assert "interest 30% / recall 25%" not in readme
+
+
+def test_docs_describe_the_taste_step():
+    readme = (REPO / "README.md").read_text()
+    for needle in ("personalised-agents taste --build", "taste --profile", "taste tab", "style tab",
+                   "names of your interest areas"):
+        assert needle in readme
+    design = (REPO / "docs" / "design.md").read_text()
+    for needle in ("taste --build", "data/taste/", "style profile"):
+        assert needle in design
+    decomposition = (REPO / "docs" / "decomposition.md").read_text()
+    for needle in ("`taste/`", "taste_vectors.json", "web/server/taste.ts"):
+        assert needle in decomposition

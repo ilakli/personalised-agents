@@ -11,7 +11,8 @@ Turn one person's browser history into a LoRA fine-tune of a small open
 model (Qwen3.5-4B), and measure honestly whether it beats the base model,
 the base model told about the person (the cheat sheet), and a frontier
 model. Anyone can run it on their own history; no personal data ever
-enters the repo.
+enters the repo. It should also answer the way the person likes: length,
+format, order, tone and caveats, learned from their own picks.
 
 The model is a **"knows you" model**: it holds stable knowledge of the person
 (taste, priorities, situation, how their interests shift) and uses it for
@@ -26,7 +27,7 @@ weights.
 | Phase | Steps (commands) | Produces |
 |---|---|---|
 | **1. Curate data** | `extract` → `enrich --filter` → review domains (curate) → `enrich --confirmed` (or `--recluster`) → `enrich --intent` → review intent (curate) → `enrich --intent` (global card) → review the global card | `data/corpus/`: pages, clusters, profile, trails, intent narratives |
-| **2. Prepare evals** | `evaluate --build` → edit `data/eval/draft.yaml` → `evaluate --freeze` → `modal token new` → `evaluate --smoke` → `evaluate` (baselines) | a frozen eval set, baseline answers and verdicts, `report.md` with the pre-training check |
+| **2. Prepare evals** | `evaluate --build` → edit `data/eval/draft.yaml` → `evaluate --freeze` → `taste --build` → pick (curate) → `taste --profile` → review the style profile (curate) → `modal token new` → `evaluate --smoke` → `evaluate` (baselines) | a frozen eval set, a reviewed style profile, baseline answers and verdicts, `report.md` with the pre-training check |
 | **3. Train** | `synthesize` → review flagged examples (curate) → `export` → `train` | `data/sft_dataset.jsonl`, `data/models/<run>/adapter/`, `data/models.json` |
 | **4. Compare** | `evaluate --smoke` (with the adapter) → `evaluate` | the fine-tuned arm on the arena leaderboard |
 
@@ -45,8 +46,9 @@ data/corpus/{intent.jsonl,intent_rejects.jsonl}   enrich --intent
 data/sft_candidates.jsonl, synth_rejects.jsonl, holdout.json   synthesize
 data/sft_dataset.jsonl, preferences.jsonl          export
 data/models.json, data/models/<run>/               train
+data/taste/{pool.jsonl,pool_rejects.jsonl,state.json,profile.json}   taste
 data/eval/{draft.yaml,draft.manifest.json,evalset.json,answers.jsonl,
-           judgments.jsonl,state.json,smoke.json,report.md}   evaluate
+           judgments.jsonl,style.jsonl,state.json,smoke.json,report.md}   evaluate
 ```
 
 ## Where things run
@@ -91,6 +93,8 @@ data/eval/{draft.yaml,draft.manifest.json,evalset.json,answers.jsonl,
   strict JSON; validators reject anything ungrounded.
 - Held-out pages never reach training; the eval set is frozen and hashed
   before the fine-tuned model exists.
+- Held-out taste pairs never feed narrowing or the style profile; they only
+  check it. The judge's background never holds the style profile.
 
 **Testing**
 - No test makes a network call or reads real data; seams are faked at the

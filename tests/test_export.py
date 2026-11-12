@@ -100,7 +100,7 @@ def test_export_cli_writes_together_format(tmp_path, capsys):
     decisions = tmp_path / "decisions.jsonl"
     append_decision(decisions, decision(c, "keep"))
     config = tmp_path / "config.yaml"
-    config.write_text("synthesize: {}\n")
+    config.write_text(f"synthesize: {{}}\ntaste: {{dir: {tmp_path / 'taste'}}}\n")
 
     code = main([
         "export", "--config", str(config),
@@ -195,7 +195,7 @@ def test_export_cli_drops_candidates_grounded_on_vetoed_pages(tmp_path, capsys):
         ts="2026-09-01T00:00:00+00:00",
     ))
     config = tmp_path / "config.yaml"
-    config.write_text("synthesize: {holdout_fraction: 0}\n")
+    config.write_text(f"synthesize: {{holdout_fraction: 0}}\ntaste: {{dir: {tmp_path / 'taste'}}}\n")
 
     code = main([
         "export", "--config", str(config),
@@ -232,7 +232,7 @@ def test_export_cli_edit_bounces_when_its_own_grounding_page_is_now_holdout(tmp_
     decisions = tmp_path / "decisions.jsonl"
     append_decision(decisions, decision(c, "edit", payload={"messages": edited}))
     config = tmp_path / "config.yaml"
-    config.write_text(f"synthesize: {{holdout_fraction: {fraction}}}\n")
+    config.write_text(f"synthesize: {{holdout_fraction: {fraction}}}\ntaste: {{dir: {tmp_path / 'taste'}}}\n")
 
     code = main([
         "export", "--config", str(config),
@@ -329,3 +329,46 @@ def test_select_from_files_counts_what_export_would_do(tmp_path):
     assert result.counts["auto_accepted"] == 1
     assert select_from_files(tmp_path / "none.jsonl", corpus, tmp_path / "decisions.jsonl",
                              holdout_fraction=0) is None
+
+
+def test_export_appends_taste_picks_to_preferences(tmp_path, capsys):
+    from personalised_agents.synthesize.candidates import write_candidates
+    from personalised_agents.taste.pool import Pair, TastePaths, pair_id
+
+    def pair(n, holdout):
+        q, a, b = f"Q{n}?", f"short {n}", f"detailed {n}"
+        return Pair(pair_id("length", q, a, b), "length", q, "short", a, "detailed", b, holdout)
+
+    corpus = tmp_path / "corpus"
+    write_page(PAGE, corpus / "pages")
+    c = cand()
+    write_candidates([c], tmp_path / "cands.jsonl")
+    decisions = tmp_path / "decisions.jsonl"
+    append_decision(decisions, decision(c, "keep"))
+    config = tmp_path / "config.yaml"
+    config.write_text(f"synthesize: {{}}\ntaste: {{dir: {tmp_path / 'taste'}}}\n")
+
+    def run_export(dataset, prefs):
+        return main([
+            "export", "--config", str(config), "--candidates", str(tmp_path / "cands.jsonl"),
+            "--decisions", str(decisions), "--corpus-dir", str(corpus),
+            "--dataset", str(dataset), "--preferences", str(prefs),
+        ])
+
+    assert run_export(tmp_path / "plain.jsonl", tmp_path / "plain_prefs.jsonl") == 0
+    capsys.readouterr()
+
+    pairs = [pair(1, False), pair(2, True)]
+    paths = TastePaths(tmp_path / "taste")
+    paths.root.mkdir()
+    paths.pool.write_text("".join(json.dumps(p.__dict__) + "\n" for p in pairs))
+    for p in pairs:
+        append_decision(decisions, Decision(item_id=p.pair_id, mode="taste", verdict="a",
+                                            ts="2026-09-02T00:00:00+00:00"))
+
+    assert run_export(tmp_path / "sft_dataset.jsonl", tmp_path / "preferences.jsonl") == 0
+    lines = (tmp_path / "preferences.jsonl").read_text().splitlines()
+    assert json.loads(lines[-1])["reason"] == "taste:length"
+    assert sum(json.loads(line).get("reason") == "taste:length" for line in lines) == 1
+    assert (tmp_path / "sft_dataset.jsonl").read_text() == (tmp_path / "plain.jsonl").read_text()
+    assert "(1 from taste picks; local only; never uploaded)" in capsys.readouterr().out

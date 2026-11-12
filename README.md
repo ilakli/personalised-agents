@@ -30,8 +30,16 @@ After you approve:
   same background the cheat sheet holds (your profile and reviewed
   narratives), so the judge can tell a true personal detail from an
   invented one.
+- **Anthropic**, during `taste --build`, receives the names of your interest
+  areas (cluster labels, nothing else about you) to write the answer pairs.
+  Once you have reviewed a style profile, its text also goes inside the
+  synthesis prompts, and `evaluate` sends every arm's answers again for the
+  style checks.
+- **Together AI** now receives a training set written in your style.
+  **Modal**'s cheat sheet now includes the style profile.
 
-Your raw history, and any domain you veto, never leaves the machine. All
+Your picks and the answer pairs themselves never leave the machine. Your raw
+history, and any domain you veto, never leaves the machine. All
 personal artifacts live in `data/`, which is gitignored.
 
 ## Cost
@@ -237,6 +245,37 @@ the report warns if the benchmark cannot tell personalised answers apart.
     personalised-agents evaluate --build        # Claude drafts data/eval/draft.yaml
     # edit the draft: delete or reword questions
     personalised-agents evaluate --freeze       # validate and lock the eval set
+
+Taste — after `evaluate --freeze` and before the first baseline run: teach the model how you like answers written, not only
+what you know. Build the pool (uses `claude-sonnet-5` via the Batches API; it
+prints an estimate and what it sends, then waits for you):
+
+    personalised-agents taste --build
+
+Claude writes pairs of answers to generic questions. The two answers in a
+pair differ on one axis: length, format, order, tone or caveats. The only
+thing sent is the names of your interest areas. Pairs land in
+`data/taste/`. Then pick in the **taste tab** of `personalised-agents
+curate`: `a` or `b` for the answer you prefer, `n` for neither (you then
+edit A or B into the answer you wanted), `u` to take back the last pick. The
+tab is blind: it never shows which axis a pair tests or which side is which.
+
+An axis settles when one side leads by 4 among at least 6 picks. After 12
+picks with no clear lead it is recorded as "no clear preference". Up to 3
+pairs per axis are held out: you pick them like the rest, but they are only
+used to check the profile afterwards, never to build it.
+
+    personalised-agents taste --profile
+
+drafts a short style profile from the settled axes (no model call). Review
+it in the **style tab** (`k` keep · `e` edit). Once reviewed, the profile
+shapes the training examples `synthesize` writes, is told to the cheat-sheet
+arm, and is scored in the report's Style section. The judge's background
+never holds it. `taste` on its own shows where things stand. Your picks also
+join `data/preferences.jsonl` on `export`.
+
+Then, with the taste step done:
+
     personalised-agents evaluate --smoke        # a few cents: checks the Modal setup
     personalised-agents evaluate                # generate, judge, report
 
