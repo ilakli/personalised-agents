@@ -19,9 +19,10 @@ from personalised_agents.enrich.summarise import build_summary_requests
 from personalised_agents.evaluate import judge
 from personalised_agents.evaluate.evalset import build_generation_requests
 from personalised_agents.evaluate.sources import SourceSpec
+from personalised_agents.evaluate.style import build_style_batch
 from personalised_agents.synthesize import prompts as synth_prompts
 from personalised_agents.taste.prompts import build_pool_requests
-from tests.eval_fakes import make_inputs
+from tests.eval_fakes import make_evalset, make_inputs
 
 PAGE = PageRecord(
     url="https://docs.example.com/a", title="Composting basics", domain="docs.example.com",
@@ -45,6 +46,9 @@ def every_request():
     yield "eval drafting", build_generation_requests([spec], inputs, model="claude-sonnet-5")[0]
     yield "eval judging", judge._request("b-00000", "claude-sonnet-5", "content")
     yield "taste pairs", build_pool_requests(["widgets"], per_axis=1, model="claude-sonnet-5")[0][0]
+    evalset = make_evalset([("i1", "advice", "Q?", [])])
+    yield "style checks", build_style_batch([("i1", "base", "fp", "tone")], evalset,
+                                            {("i1", "base"): {"text": "a"}}, model="claude-haiku-5-5")[0][0]
 
 
 @pytest.mark.parametrize("name, request_", list(every_request()), ids=lambda v: v if isinstance(v, str) else "")

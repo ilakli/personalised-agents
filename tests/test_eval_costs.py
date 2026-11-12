@@ -31,3 +31,10 @@ def test_the_judges_cached_background_is_priced_per_battle():
     extra = 100 * 6000 * BACKGROUND_FACTOR * 2 / 1e6 * 0.5
     assert with_background.judge_usd == pytest.approx(plain.judge_usd + extra)
     assert 0.1 < BACKGROUND_FACTOR < 1.25  # mostly cache reads, some writes
+
+
+def test_style_checks_are_priced_on_the_small_model():
+    estimate = estimate_run(vllm_answers=0, gpt_answers=0, battles=0, confab_checks=0, config=EvaluateConfig(),
+                            style_checks=1000)
+    assert estimate.style_usd == 1000 * (600 * 0.10 + 15 * 0.50) / 1e6 * 0.5
+    assert estimate.total == estimate.style_usd
