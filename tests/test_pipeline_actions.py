@@ -54,3 +54,7 @@ def test_taste_actions():
     assert ACTIONS["taste-build"].keys == ("anthropic",)
     assert ACTIONS["taste-profile"].command == "uv run personalised-agents taste --profile"
     assert ACTIONS["taste-profile"].confirm_flag is None
+
+
+def test_synthesize_discloses_the_style_profile():
+    assert "your style profile" in ACTIONS["synthesize"].sends
