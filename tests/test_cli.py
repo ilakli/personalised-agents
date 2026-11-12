@@ -39,3 +39,10 @@ def test_main_loads_dot_env_from_the_working_directory(tmp_path, monkeypatch, ca
     (tmp_path / ".env").write_text("ANTHROPIC_API_KEY=sk-ant-test\n", encoding="utf-8")
     assert main(["status", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["keys"]["anthropic"] is True
+
+
+def test_taste_subcommand_is_registered():
+    from personalised_agents.cli import build_parser
+
+    actions = [a for a in build_parser()._actions if a.dest == "command"]
+    assert "taste" in actions[0].choices
