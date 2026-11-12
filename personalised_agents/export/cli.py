@@ -64,9 +64,13 @@ def run(args: argparse.Namespace) -> int:
     dataset_path = Path(args.dataset or synth.dataset_path)
     preferences_path = Path(args.preferences or synth.preferences_path)
     n_data = write_dataset(result.dataset, dataset_path)
-    taste_rows = taste_preferences(
-        read_pool(TastePaths(Path(config.taste.dir)).pool), load_effective_decisions(args.decisions)
-    )
+    pool_path = TastePaths(Path(config.taste.dir)).pool
+    try:
+        taste_rows = taste_preferences(read_pool(pool_path), load_effective_decisions(args.decisions))
+    except (ValueError, TypeError, KeyError):
+        print(f"{pool_path} is unreadable; no taste rows were written. "
+              "taste --build --force rewrites it.", file=sys.stderr)
+        taste_rows = []
     n_pref = write_preferences([*result.preferences, *taste_rows], preferences_path)
 
     c = result.counts

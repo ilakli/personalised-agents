@@ -116,3 +116,22 @@ def test_bare_taste_prints_where_things_stand(env, capsys):
     assert main(["taste", "--config", env.config]) == 0
     out = capsys.readouterr().out
     assert "length" in out and "15 pairs still to pick" in out
+
+
+def _damage_pool(env):
+    env.paths.pool.parent.mkdir(parents=True, exist_ok=True)
+    env.paths.pool.write_text("{not json\n", encoding="utf-8")
+
+
+def test_force_rebuilds_a_damaged_pool(env):
+    _damage_pool(env)
+    assert main(["taste", "--config", env.config, "--build", "--force", "--yes"]) == 0
+    assert len(read_pool(env.paths.pool)) == 15
+
+
+@pytest.mark.parametrize("extra", [[], ["--profile"], ["--build", "--yes"]])
+def test_damaged_pool_is_one_line_not_a_traceback(env, capsys, extra):
+    _damage_pool(env)
+    assert main(["taste", "--config", env.config, *extra]) == 1
+    assert (f"{env.paths.pool} is unreadable; taste --build --force rewrites it."
+            in capsys.readouterr().err)
