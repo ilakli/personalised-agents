@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { guardedKey } from "./keys";
+import { Markdown } from "./markdown";
 import type { useReview } from "./useReview";
 
 interface Pair { item_id: string; question: string; a: string; b: string }
@@ -71,11 +72,11 @@ export function TasteMode({ review }: { review: ReturnType<typeof useReview> }) 
       <div className="pair">
         <div>
           <h3>A</h3>
-          <p className="answer">{item.a}</p>
+          <div className="answer"><Markdown text={item.a} /></div>
         </div>
         <div>
           <h3>B</h3>
-          <p className="answer">{item.b}</p>
+          <div className="answer"><Markdown text={item.b} /></div>
         </div>
       </div>
       {panel === "neither" && (

@@ -47,7 +47,7 @@ test("a shows the pair, records the pick and asks the server for the next one", 
   queue = [PAIR_1, PAIR_2];
   await openTaste();
   expect(screen.getByText(PAIR_1.question)).toBeTruthy();
-  expect(screen.getByText((_, el) => el?.textContent === PAIR_1.a && el.className === "answer")).toBeTruthy();
+  expect(screen.getByText("Done.").tagName).toBe("STRONG");
   expect(screen.getByText("A")).toBeTruthy();
   expect(screen.getByText("B")).toBeTruthy();
   queue = [PAIR_2];
@@ -122,4 +122,19 @@ test("empty states", async () => {
   total = 3;
   await openTaste();
   expect(screen.getByText(/all picked/)).toBeTruthy();
+});
+
+test("a structured answer renders a heading, list items and bold", async () => {
+  queue = [{ ...PAIR_1, a: "## Steps\n\n- Rinse the **rice**\n- Simmer\n\n1. Rest\n2) Serve", b: "plain" }];
+  await openTaste();
+  expect(screen.getByRole("heading", { name: "Steps" })).toBeTruthy();
+  expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Rinse the rice", "Simmer", "Rest", "Serve"]);
+  expect(screen.getByText("rice").tagName).toBe("STRONG");
+});
+
+test("HTML in an answer shows as text, not markup", async () => {
+  queue = [{ ...PAIR_1, a: "<script>alert(1)</script> <b>hi</b>", b: "plain" }];
+  await openTaste();
+  expect(screen.getByText("<script>alert(1)</script> <b>hi</b>")).toBeTruthy();
+  expect(document.querySelector(".answer script, .answer b")).toBeNull();
 });
