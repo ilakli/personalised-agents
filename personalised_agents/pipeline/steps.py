@@ -281,7 +281,12 @@ def _to_go(missing: int, judgements: int) -> str:
 def _waiting(summary: str, run) -> str:
     if not (run.pending_judge or run.pending_style):
         return summary
-    note = "a judge batch is waiting to be collected"
+    if run.pending_judge and run.pending_style:
+        note = "judge and style batches are waiting to be collected"
+    elif run.pending_style:
+        note = "a style batch is waiting to be collected"
+    else:
+        note = "a judge batch is waiting to be collected"
     return f"{summary} · {note}" if summary else note
 
 
