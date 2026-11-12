@@ -94,6 +94,29 @@ export function useReview(mode: string) {
     );
   }, [postBatch, setPending]);
 
+  const load = useCallback(async () => {
+    try {
+      const queue = await getJson(`/api/queue/${mode}`);
+      const { items, decided, total, ...rest } = queue;
+      setItems(items);
+      setDecided(decided);
+      setTotal(total);
+      setPosition(0);
+      setExtra(rest);
+    } catch (err) {
+      console.error(`useReview: failed to load queue for mode "${mode}"`, err);
+    }
+  }, [mode]);
+
+  const retract = useCallback(
+    async (itemId: string) => {
+      await postJson("/api/decisions", {
+        decisions: [{ item_id: itemId, mode, verdict: "undecided", ts: new Date().toISOString() }],
+      });
+    },
+    [mode],
+  );
+
   useEffect(() => {
     let stored: Recorded[] = [];
     try {
@@ -110,19 +133,8 @@ export function useReview(mode: string) {
         false,
       );
     }
-    getJson(`/api/queue/${mode}`)
-      .then((queue) => {
-        const { items, decided, total, ...rest } = queue;
-        setItems(items);
-        setDecided(decided);
-        setTotal(total);
-        setPosition(0);
-        setExtra(rest);
-      })
-      .catch((err) => {
-        console.error(`useReview: failed to load queue for mode "${mode}"`, err);
-      });
-  }, [mode, postBatch]);
+    load();
+  }, [mode, postBatch, load]);
 
   const record = useCallback(
     (verdict: string, opts?: { payload?: object; reason?: string }) => {
@@ -198,5 +210,7 @@ export function useReview(mode: string) {
     skip,
     undo,
     flush,
+    reload: load,
+    retract,
   };
 }

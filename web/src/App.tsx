@@ -5,11 +5,13 @@ import { IntentMode } from "./IntentMode";
 import { guardedKey } from "./keys";
 import { PagesMode } from "./PagesMode";
 import { PipelineMode } from "./PipelineMode";
+import { StyleMode } from "./StyleMode";
+import { TasteMode } from "./TasteMode";
 import { useReview } from "./useReview";
 
-export type ReviewMode = "domains" | "pages" | "examples" | "intent";
+export type ReviewMode = "domains" | "pages" | "examples" | "intent" | "taste" | "style";
 export type Mode = "pipeline" | ReviewMode;
-const MODES: Mode[] = ["pipeline", "domains", "pages", "examples", "intent"];
+const MODES: Mode[] = ["pipeline", "domains", "pages", "examples", "intent", "taste", "style"];
 
 export function App({ initialMode = "pipeline" }: { initialMode?: Mode }) {
   const [mode, setMode] = useState<Mode>(initialMode);
@@ -35,7 +37,7 @@ function ModeView({ mode }: { mode: ReviewMode }) {
     // to no-op while their edit/reject panel is open, which App has no
     // visibility into) — see ExamplesMode's and IntentMode's own guardedKey
     // listeners.
-    if (mode === "examples" || mode === "intent") return;
+    if (mode === "examples" || mode === "intent" || mode === "taste" || mode === "style") return;
     const onKey = guardedKey((key) => {
       if (key === "k") review.verdict("keep");
       else if (key === "v") review.verdict("veto");
@@ -76,6 +78,10 @@ function ModeView({ mode }: { mode: ReviewMode }) {
         <PagesMode review={review} />
       ) : mode === "intent" ? (
         <IntentMode review={review} />
+      ) : mode === "taste" ? (
+        <TasteMode review={review} />
+      ) : mode === "style" ? (
+        <StyleMode review={review} />
       ) : (
         <ExamplesMode review={review} />
       )}
