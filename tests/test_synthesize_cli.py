@@ -19,7 +19,7 @@ GOOD = json.dumps({
 SHORT = json.dumps({
     "messages": [
         {"role": "user", "content": "what did I read about guides?"},
-        {"role": "assistant", "content": "You read the Guide page."},
+        {"role": "assistant", "content": "You read the Guide page, and it covered the basics."},
     ]
 })
 
@@ -27,6 +27,9 @@ DOLLY = "\n".join(
     json.dumps({"instruction": f"Q{i}?", "context": "", "response": f"A{i}."})
     for i in range(30)
 )
+
+
+SEEN: list = []
 
 
 @pytest.fixture
@@ -45,6 +48,8 @@ def corpus(tmp_path, monkeypatch):
 
     class FakeBatch:
         def run(self, requests):
+            SEEN.clear()
+            SEEN.extend(requests)
             # One junk reply (hard reject), one short reply (soft flag),
             # everything else a good example.
             out = {}
@@ -69,6 +74,7 @@ def args(tmp_path, corpus_dir, extra=()):
         config.write_text(
             "synthesize:\n  total_examples: 20\n  holdout_fraction: 0.1\n"
             f"  generic_cache_path: {tmp_path / 'dolly-cache.jsonl'}\n"
+            f"taste:\n  dir: {tmp_path / 'taste'}\n"
         )
     return [
         "synthesize", "--config", str(config),
@@ -164,6 +170,7 @@ def test_prompts_carry_the_snapshot_month_from_history(tmp_path, corpus, monkeyp
         f"extract:\n  output_path: {json.dumps(str(history))}\n"
         "synthesize:\n  total_examples: 20\n  holdout_fraction: 0.1\n"
         f"  generic_cache_path: {tmp_path / 'dolly-cache.jsonl'}\n"
+        f"taste:\n  dir: {tmp_path / 'taste'}\n"
     )
     seen = []
 
@@ -176,3 +183,22 @@ def test_prompts_carry_the_snapshot_month_from_history(tmp_path, corpus, monkeyp
     assert main(args(tmp_path, corpus)) == 0
     advice = [r["params"]["messages"][0]["content"] for r in seen if r["custom_id"].startswith("advice")]
     assert advice and all("ends in August 2026" in text for text in advice)
+
+
+def test_a_reviewed_style_profile_is_applied(tmp_path, corpus, capsys):
+    from personalised_agents.taste.pool import TastePaths
+    from personalised_agents.taste.profile import StyleProfile, write_profile
+
+    paths = TastePaths(tmp_path / "taste")
+    write_profile(StyleProfile("p" * 64, {"length": "short"}, "- Keep answers short."), paths.profile)
+    append_decision(tmp_path / "decisions.jsonl", Decision("p" * 64, "style", "keep", "t"))
+    assert main(args(tmp_path, corpus)) == 0
+    assert SEEN and all("How this person likes answers" in r["params"]["messages"][0]["content"] for r in SEEN)
+    assert "Style profile applied (1 settled axis)" in capsys.readouterr().out
+    assert not any("short-answer" in c.flags for c in read_candidates(tmp_path / "sft_candidates.jsonl"))
+
+
+def test_without_a_reviewed_profile_synthesis_runs_and_says_so(tmp_path, corpus, capsys):
+    assert main(args(tmp_path, corpus)) == 0
+    assert "No reviewed style profile" in capsys.readouterr().out
+    assert not any("How this person likes answers" in r["params"]["messages"][0]["content"] for r in SEEN)

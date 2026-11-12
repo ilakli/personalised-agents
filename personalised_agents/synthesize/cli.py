@@ -18,6 +18,8 @@ from personalised_agents.synthesize.generic import default_fetch_text, load_gene
 from personalised_agents.extract.records import read_jsonl
 from personalised_agents.synthesize.inputs import load_bundle, snapshot_month, write_holdout
 from personalised_agents.synthesize.prompts import build_requests, mix_counts, parse_example
+from personalised_agents.taste.pool import TastePaths
+from personalised_agents.taste.profile import effective_style
 from personalised_agents.synthesize.validate import personal_terms, validate_example
 
 FETCH_GENERIC = default_fetch_text
@@ -76,10 +78,18 @@ def run(args: argparse.Namespace) -> int:
     history_path = Path(config.extract.output_path)
     snapshot = (snapshot_month(read_jsonl(history_path)) if history_path.exists() else None) \
         or "the end of the data"
+    profile = effective_style(TastePaths(Path(config.taste.dir)), load_effective_decisions(args.decisions))
+    if profile:
+        n = len(profile.axes)
+        print(f"Style profile applied ({n} settled {'axis' if n == 1 else 'axes'}).")
+    else:
+        print("No reviewed style profile: examples are written without one.")
+    short_ok = bool(profile and profile.axes.get("length") == "short")
     counts = mix_counts(synth.total_examples, synth)
     requests, grounding_map, narrative_map = build_requests(
         bundle, counts,
         model=synth.synthesis_model, seed=synth.seed, snapshot=snapshot,
+        style=profile.text if profile else None,
     )
     situated = sum(1 for n in narrative_map.values() if n)
     if situated:
@@ -111,7 +121,7 @@ def run(args: argparse.Namespace) -> int:
             narratives_for_id = narrative_map.get(custom_id, ())
             hard, flags = validate_example(
                 example_type, messages, grounding, pages_by_id,
-                narratives=narratives_for_id, personal_terms=terms,
+                narratives=narratives_for_id, personal_terms=terms, short_ok=short_ok,
             )
             if hard:
                 rejects.write(json.dumps({"custom_id": custom_id, "hard": hard}) + "\n")
