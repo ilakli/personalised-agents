@@ -50,12 +50,13 @@ expected to be in the low tens of dollars.
 | Stage | Estimate |
 |-------|----------|
 | extract | free (local) |
-| enrich | roughly single-digit dollars for 1,500 page summaries on Haiku at batch pricing |
+| enrich | under $1 for 1,500 page summaries on claude-haiku-5-5 at batch pricing |
 | curate | free (local) |
+| taste --build | under $1 (Anthropic; sends the names of your interest areas) |
 | synthesize | a few dollars (Sonnet, batched) |
 | export | free (local) |
 | train | $4 — Together's per-job minimum (a ~3,000-example set costs less than that in tokens) |
-| evaluate | ~$5–15 per full benchmark: Claude judge (batched), GPT answers, Modal GPU (~$1, often inside Modal's free monthly credits) |
+| evaluate | ~$5–15 per full benchmark: Claude judge and style checks (batched), GPT answers, Modal GPU (~$1, often inside Modal's free monthly credits) |
 
 ## Quick start
 
@@ -126,8 +127,8 @@ private: `chmod 600 .env`.
 
 Only explicitly kept domains are fetched. Output lands in `data/corpus/`
 (page texts + summaries, interest clusters and trends in `profile.md`,
-session trails in `trails.jsonl`). Cost: roughly single-digit dollars for
-1,500 page summaries on Haiku at batch pricing.
+session trails in `trails.jsonl`). Cost: under $1 for
+1,500 page summaries on claude-haiku-5-5 at batch pricing.
 
 Each page is read generically: besides its text, enrich reads the structured
 data sites publish for search engines and link previews (schema.org,

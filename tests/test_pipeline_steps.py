@@ -514,7 +514,7 @@ def test_style_checks_count_as_judgements_still_to_go(tmp_path):
     assert base.summary == "1 judgement to go"
     waiting = baselines_step(snap(config, tmp_path, modal_ready=True,
                                   run_plan=fake_run(pending_style={"b": {}})), EVALSET_DONE, STYLE_DONE)
-    assert waiting.state == "ready" and "waiting to be collected" in waiting.summary
+    assert waiting.state == "ready" and "a style batch is waiting to be collected" in waiting.summary
     adapter = AdapterInfo("run-1", tmp_path, "c" * 64)
     fine = finetuned_step(snap(config, tmp_path, adapter=adapter, modal_ready=True, run_plan=run), EVALSET_DONE)
     assert fine.summary == "1 judgement to go"
