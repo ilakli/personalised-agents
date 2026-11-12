@@ -1,4 +1,5 @@
 import math
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -213,3 +214,40 @@ def test_report_with_nothing_judged_says_so():
     markdown, summary = report([], {})
     assert "Not enough judged battles yet." in markdown
     assert summary[0] == "Leaderboard: not enough judged battles yet."
+
+
+@pytest.fixture
+def report_data():
+    answers = {(f"advice-0{i}", "base"): answer(f"advice-0{i}", "base", "Buy the red one.") for i in range(2)}
+    return ReportData(evalset=EVALSET, arms=ARMS, answers=answers, judgments=[], judge_model=JUDGE,
+                      excluded=set(), skipped={}, unjudged=0, samples=100, seed=1)
+
+
+def _style_record(item, side):
+    return {"kind": "style", "evalset": EVALSET.sha256, "style_model": "m", "item": item, "arm": "base",
+            "fingerprint": FP["base"], "axis": "tone", "side": side, "invalid": False}
+
+
+STYLE_RECORDS = [_style_record("advice-00", "blunt"), _style_record("advice-01", "cushioned")]
+
+
+def test_style_section_without_a_profile(report_data):
+    markdown, summary = build_report(report_data)
+    assert "## Style\n\nNo reviewed style profile: style was not scored." in markdown
+    assert not any(line.startswith("Style match") for line in summary)
+
+
+def test_style_section_with_a_profile(report_data):
+    data = replace(report_data, style_axes={"length": "short", "tone": "blunt"}, style_records=STYLE_RECORDS,
+                   style_model="m", holdout=(9, 11, 4))
+    markdown, summary = build_report(data)
+    assert "| Arm | length: short | tone: blunt | all |" in markdown
+    assert "| base | 100% (2) | 50% (2) | 75% (4) |" in markdown
+    assert 'Profile check: the profile predicts 9 of 11 held-out picks (4 left out: "neither", or no clear preference on that axis).' in markdown
+    assert any(line.startswith("Style match: ") and "base 75%" in line for line in summary)
+    assert markdown.index("## Guardrails") < markdown.index("## Style") < markdown.index("## Health")
+
+
+def test_profile_check_with_nothing_to_count(report_data):
+    data = replace(report_data, style_axes={"length": "short"}, holdout=(0, 0, 3))
+    assert "Profile check: no held-out picks to check against." in build_report(data)[0]
