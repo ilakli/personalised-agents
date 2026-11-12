@@ -36,6 +36,8 @@ def env(tmp_path, monkeypatch):
         "synthesize:\n"
         f"  dataset_path: {quoted(dataset)}\n"
         f"  candidates_path: {quoted(tmp_path / 'sft_candidates.jsonl')}\n"
+        "taste:\n"
+        f"  dir: {quoted(tmp_path / 'taste')}\n"
         "train:\n"
         f"  models_path: {quoted(tmp_path / 'models.json')}\n"
         f"  models_dir: {quoted(tmp_path / 'models')}\n"

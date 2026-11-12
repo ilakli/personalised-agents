@@ -29,6 +29,8 @@ def write_config(env, corpus, decisions, holdout="0.5"):
         f"  decisions_path: {quoted(decisions)}\n"
         "synthesize:\n"
         f"  holdout_fraction: {holdout}\n"
+        "taste:\n"
+        f"  dir: {quoted(env.tmp / 'taste')}\n"
         "train:\n"
         f"  models_path: {quoted(env.tmp / 'models.json')}\n"
         f"  models_dir: {quoted(env.tmp / 'models')}\n"

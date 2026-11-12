@@ -59,6 +59,7 @@ def world(tmp_path, monkeypatch):
     config.write_text(
         "synthesize:\n  total_examples: 10\n  holdout_fraction: 0.1\n"
         f"  generic_cache_path: {tmp_path / 'dolly-cache.jsonl'}\n"
+        f"taste:\n  dir: {tmp_path / 'taste'}\n"
     )
     return {"tmp": tmp_path, "corpus": corpus, "config": config}
 
