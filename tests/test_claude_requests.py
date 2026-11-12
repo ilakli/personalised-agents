@@ -20,6 +20,7 @@ from personalised_agents.evaluate import judge
 from personalised_agents.evaluate.evalset import build_generation_requests
 from personalised_agents.evaluate.sources import SourceSpec
 from personalised_agents.synthesize import prompts as synth_prompts
+from personalised_agents.taste.prompts import build_pool_requests
 from tests.eval_fakes import make_inputs
 
 PAGE = PageRecord(
@@ -43,6 +44,7 @@ def every_request():
     spec = SourceSpec("advice-00", "advice", (PAGE.page_id,), (0,))
     yield "eval drafting", build_generation_requests([spec], inputs, model="claude-sonnet-5")[0]
     yield "eval judging", judge._request("b-00000", "claude-sonnet-5", "content")
+    yield "taste pairs", build_pool_requests(["widgets"], per_axis=1, model="claude-sonnet-5")[0][0]
 
 
 @pytest.mark.parametrize("name, request_", list(every_request()), ids=lambda v: v if isinstance(v, str) else "")
