@@ -7,7 +7,7 @@ from __future__ import annotations
 import math
 import random
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import combinations
 from typing import Callable, Iterable, Mapping, Sequence
 
@@ -15,6 +15,8 @@ from personalised_agents.evaluate.arms import ARMS, Arm
 from personalised_agents.evaluate.evalset import Evalset
 from personalised_agents.evaluate.judge import DIMENSIONS, RUBRIC_VERSION
 from personalised_agents.evaluate.sources import FAMILIES
+from personalised_agents.evaluate.style import style_table
+from personalised_agents.taste.pool import AXES
 
 BOOTSTRAP_SAMPLES = 1000
 IDENTICAL_WARN_FRACTION = 0.10
@@ -246,6 +248,11 @@ class ReportData:
     contamination_note: str | None = None
     samples: int = BOOTSTRAP_SAMPLES
     seed: int = 7
+    style_axes: Mapping[str, str] = field(default_factory=dict)
+    style_records: list[dict] = field(default_factory=list)
+    style_model: str = ""
+    short_max_words: int = 120
+    holdout: tuple[int, int, int] | None = None
 
 
 def _pct(value: float | None) -> str:
@@ -281,6 +288,44 @@ def _check_tally(data: ReportData, kind: str, field: str) -> dict[str, tuple[int
         counts[arm][0] += int(said_yes)
         counts[arm][1] += 1
     return {arm: (yes, checked) for arm, (yes, checked) in counts.items()}
+
+
+def _style_section(data: ReportData, names: list[str], summary: list[str]) -> list[str]:
+    lines = ["## Style", ""]
+    if not data.style_axes:
+        return lines + ["No reviewed style profile: style was not scored.", ""]
+    table = style_table(data.evalset, data.answers, data.arms, data.style_records, data.style_axes,
+                        style_model=data.style_model, short_max_words=data.short_max_words)
+    axes = [(axis, data.style_axes[axis]) for axis, _, _ in AXES if axis in data.style_axes]
+
+    def cell(counts: tuple[int, int]) -> str:
+        matches, scored = counts
+        return f"{matches / scored:.0%} ({scored})" if scored else "–"
+
+    lines += ["How often each arm's answers are on the side this person picked "
+              "(answers scored in brackets).", "",
+              "| Arm | " + " | ".join(f"{axis}: {side}" for axis, side in axes) + " | all |",
+              "|---|" + "---|" * (len(axes) + 1)]
+    overall: list[tuple[str, float]] = []
+    for name in names:
+        row = table.get(name)
+        if not row or not row["all"][1]:
+            continue
+        cells = " | ".join(cell(row.get(axis, (0, 0))) for axis, _ in axes)
+        lines.append(f"| {name} | {cells} | {cell(row['all'])} |")
+        overall.append((name, row["all"][0] / row["all"][1]))
+    lines.append("")
+    if data.holdout is not None:
+        predicted, counted, left_out = data.holdout
+        if counted > 0:
+            lines += [f"Profile check: the profile predicts {predicted} of {counted} held-out picks "
+                      f'({left_out} left out: "neither", or no clear preference on that axis).', ""]
+        else:
+            lines += ["Profile check: no held-out picks to check against.", ""]
+    if overall:
+        overall.sort(key=lambda pair: -pair[1])
+        summary.append("Style match: " + ", ".join(f"{name} {share:.0%}" for name, share in overall))
+    return lines
 
 
 def build_report(data: ReportData) -> tuple[str, list[str]]:
@@ -353,6 +398,8 @@ def build_report(data: ReportData) -> tuple[str, list[str]]:
         if checked or asked:
             lines.append(f"| {name} | {made}/{checked} | {dragged}/{asked} |")
     lines.append("")
+
+    lines += _style_section(data, names, summary)
 
     lines += ["## Health", ""]
     if outcomes:

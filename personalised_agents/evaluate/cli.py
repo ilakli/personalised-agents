@@ -22,6 +22,7 @@ from pathlib import Path
 
 from personalised_agents.claude_batch import AnthropicBatchClient
 from personalised_agents.config import Config, MissingSecretError, load_config
+from personalised_agents.curate.store import load_effective_decisions
 from personalised_agents.evaluate.arms import (
     OPENAI,
     VLLM,
@@ -75,6 +76,9 @@ from personalised_agents.evaluate.style import (
     style_records,
 )
 from personalised_agents.evaluate.store import EvalPaths, append_records, read_records, save_state
+from personalised_agents.taste.narrowing import taste_verdicts
+from personalised_agents.taste.pool import TastePaths, read_pool
+from personalised_agents.taste.profile import holdout_check
 from personalised_agents.train.runs import LockHeld, TrainLock
 
 SMOKE_PROMPTS = ("Say hello in five words.", "What is 2 + 2? Answer in one sentence.")
@@ -402,10 +406,18 @@ def _write_report(config: Config, paths: EvalPaths, evalset: Evalset, ctx: Conte
     done_battles, _ = done_keys(judgments, evalset.sha256, e.judge_model)
     unjudged = len(plan_battles(evalset, answers, ctx.arms,
                                 excluded={"finetuned": ctx.excluded}, done=done_battles))
+    axes = ctx.style.axes if ctx.style else {}
+    holdout = None
+    if ctx.style:
+        pool = read_pool(TastePaths(Path(config.taste.dir)).pool)
+        decisions = load_effective_decisions(config.enrich.decisions_path)
+        holdout = holdout_check(pool, taste_verdicts(decisions, pool), axes)
     markdown, summary = build_report(ReportData(
         evalset=evalset, arms=ctx.arms, answers=answers, judgments=judgments,
         judge_model=e.judge_model, excluded=ctx.excluded, skipped=ctx.skipped,
         unjudged=unjudged, contamination_note=ctx.contamination_note, seed=e.seed,
+        style_axes=axes, style_records=read_records(paths.style), style_model=e.style_model,
+        short_max_words=config.taste.short_max_words, holdout=holdout,
     ))
     paths.root.mkdir(parents=True, exist_ok=True)
     paths.report.write_text(markdown, encoding="utf-8")
