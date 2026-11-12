@@ -107,7 +107,7 @@ built the corpus; page vetoes take effect in the synthesis stage.
 
 Back in Stage 2, with your domains reviewed:
 
-    export ANTHROPIC_API_KEY=...   # summaries use claude-haiku-4-5 via the Batches API
+    export ANTHROPIC_API_KEY=...   # summaries use claude-haiku-5-5 via the Batches API
     uv run personalised-agents enrich --confirmed
 
 Rather than exporting keys in every terminal, you can put them in a `.env`

@@ -51,7 +51,7 @@ ACTIONS: dict[str, Action] = {
         Action("extract", "Read your browser history", ("extract",)),
         Action("enrich-filter", "List candidate domains", ("enrich", "--filter")),
         Action("enrich-confirmed", "Fetch and summarise kept pages", ("enrich", "--confirmed"),
-               keys=("anthropic",), sends="text of pages on kept domains → Anthropic", cost="~$1–9"),
+               keys=("anthropic",), sends="text of pages on kept domains → Anthropic", cost="under $1"),
         Action("enrich-recluster", "Cluster your pages", ("enrich", "--recluster"),
                keys=("anthropic",), sends="page titles → Anthropic (cluster labels)", cost="cents"),
         Action("enrich-intent", "Write intent narratives", ("enrich", "--intent"),
