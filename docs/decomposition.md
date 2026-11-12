@@ -23,9 +23,10 @@ second one.
 | `enrich/` | privacy filter (`filtering`), domain gate (`gate`), `content` (read one page: structured data, text, the check against the browser's title), `fetch`, `summarise`, `scoring`, `clusters`, `profile`, `trends`, `trails`; the intent layer (`intent`, `intent_prompts`, `intent_validate`, `intent_run`); `cli` |
 | `curate/` | `store.py`: review decisions (append-only, effective = last per item); `cli.py` launches the web app |
 | `synthesize/` | `inputs` (corpus bundle, held-out split), `prompts`, `candidates`, `validate`, `generic`, `cli` |
+| `taste/` | `measure` (which side a text is on), `pool` (axes, pairs, files), `prompts`, `narrowing` (when an axis settles), `profile` (draft, review, preferences), `cli` |
 | `export/` | `exporter` (decisions → dataset + preferences), `cli` (`select_from_files`) |
 | `train/` | `dataset` (row checks, split, estimate), `runs` (`models.json`, run identity, `TrainLock`), `flow` (phase machine), `cli` |
-| `evaluate/` | `store`, `sources`, `evalset`, `batches`, `arms`, `vllm_side`, `modal_app`, `backends`, `runner`, `judge`, `report`, `costs`, `planning`, `cli` |
+| `evaluate/` | `store`, `sources`, `evalset`, `batches`, `arms`, `style`, `vllm_side`, `modal_app`, `backends`, `runner`, `judge`, `report`, `costs`, `planning`, `cli` |
 | `pipeline/` | `snapshot` (facts read from `data/`), `steps` (state rules), `actions` (the command allowlist), `status` (phases, Next, JSON/text), `cli` |
 
 **Web app — `web/` (TypeScript)**
@@ -36,15 +37,18 @@ second one.
 | `server/security.ts` | Host and token guards |
 | `server/queue.ts`, `server/store.ts` | review queues and decisions |
 | `server/pipeline.ts` | runs `status --json` (command runner injectable) |
+| `server/taste.ts` (`web/server/taste.ts`) | the twin of `taste/narrowing.py`, locked by `tests/fixtures/taste_vectors.json` |
 | `server/keys.ts` | which API keys are set — never their values |
 | `server/index.ts` | entry point (127.0.0.1) |
-| `src/App.tsx` | tabs; `src/<Name>Mode.tsx` one per tab; `src/useReview.ts` review state; `src/api.ts` fetch with the token; `src/keys.ts` keyboard guard |
+| `src/App.tsx` | tabs; `src/<Name>Mode.tsx` one per tab; `src/useReview.ts` review state; `src/api.ts` fetch with the token; `src/keys.ts` keyboard guard; `src/TasteMode.tsx` and `src/StyleMode.tsx` are the taste and style tabs |
 
 ## Import direction
 
 - A stage imports `config`, the seams, and earlier stages' readers (for
   example `evaluate` imports `synthesize.inputs` and `train.runs`) — never
   a later stage's internals.
+- `evaluate`, `synthesize` and `export` import `taste`'s readers; `taste`
+  imports `evaluate/batches` and `evaluate/store`.
 - `pipeline/` may import any stage's readers and estimators, read-only;
   no stage imports `pipeline/`.
 - Only `evaluate/backends.py` imports `evaluate/modal_app.py`; `modal`,
@@ -68,6 +72,8 @@ second one.
 | Eval inputs, eval plan | `evaluate.sources.load_inputs`, `evaluate.planning.plan_run` |
 | Strict JSON from a model | `claude_batch.parse_json_reply` |
 | Costs | each stage's estimator: `train.dataset.estimate_cost`, `evaluate.costs` |
+| Which side a text is on | `taste.measure.measured_side` |
+| The person's reviewed style | `taste.profile.effective_style` |
 | Pipeline state | `pipeline/status` (`build_status`) — never re-derive stage state elsewhere |
 | Keyboard shortcuts in the app | `web/src/keys.ts` `guardedKey` |
 

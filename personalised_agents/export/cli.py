@@ -12,6 +12,8 @@ from personalised_agents.curate.store import load_effective_decisions
 from personalised_agents.export.exporter import ExportResult, select, write_dataset, write_preferences
 from personalised_agents.synthesize.candidates import read_candidates
 from personalised_agents.synthesize.inputs import load_bundle, vetoed_page_ids
+from personalised_agents.taste.pool import TastePaths, read_pool
+from personalised_agents.taste.profile import taste_preferences
 
 
 def add_parser(subparsers: argparse._SubParsersAction) -> None:
@@ -50,7 +52,8 @@ def select_from_files(
 
 
 def run(args: argparse.Namespace) -> int:
-    synth = load_config(args.config).synthesize
+    config = load_config(args.config)
+    synth = config.synthesize
     candidates_path = Path(args.candidates or synth.candidates_path)
     result = select_from_files(candidates_path, args.corpus_dir, args.decisions,
                                holdout_fraction=synth.holdout_fraction)
@@ -61,14 +64,20 @@ def run(args: argparse.Namespace) -> int:
     dataset_path = Path(args.dataset or synth.dataset_path)
     preferences_path = Path(args.preferences or synth.preferences_path)
     n_data = write_dataset(result.dataset, dataset_path)
-    n_pref = write_preferences(result.preferences, preferences_path)
+    taste_rows = taste_preferences(
+        read_pool(TastePaths(Path(config.taste.dir)).pool), load_effective_decisions(args.decisions)
+    )
+    n_pref = write_preferences([*result.preferences, *taste_rows], preferences_path)
 
     c = result.counts
     print(
         f"Dataset: {n_data} examples -> {dataset_path} "
         f"(keeps {c['explicit_keep']}, edits {c['edited']}, auto {c['auto_accepted']})"
     )
-    print(f"Preferences: {n_pref} -> {preferences_path} (local only; never uploaded)")
+    print(
+        f"Preferences: {n_pref} -> {preferences_path} "
+        f"({len(taste_rows)} from taste picks; local only; never uploaded)"
+    )
     if c["veto_dropped"]:
         print(f"{c['veto_dropped']} candidates grounded on vetoed pages were excluded.", file=sys.stderr)
     if c["bounced_edits"]:
