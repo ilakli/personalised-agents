@@ -7,7 +7,7 @@ def test_enrich_defaults_when_file_absent(tmp_path):
     assert e.top_pages == 1500
     assert e.recent_days == 60
     assert e.clusters == 12
-    assert e.summary_model == "claude-haiku-4-5"
+    assert e.summary_model == "claude-haiku-5-5"
     assert e.label_model == "claude-opus-5"
     assert e.blocklist_extra == ()
     assert e.decisions_path == "data/decisions.jsonl"

@@ -32,7 +32,7 @@ class EnrichConfig:
     clusters: int = 12
     min_trend_visits: int = 5
     page_text_limit: int = 6000
-    summary_model: str = "claude-haiku-4-5"
+    summary_model: str = "claude-haiku-5-5"
     label_model: str = "claude-opus-5"
     intent_model: str = "claude-sonnet-5"
     batch_poll_seconds: int = 30
@@ -113,6 +113,9 @@ class EvaluateConfig:
     gpt_price_in_per_m: float = 2.00
     gpt_price_out_per_m: float = 10.00
     modal_gpu_per_hour: float = 0.80
+    style_model: str = "claude-haiku-5-5"
+    style_price_in_per_m: float = 0.10
+    style_price_out_per_m: float = 0.50
 
     @property
     def family_counts(self) -> dict[str, int]:
@@ -122,12 +125,24 @@ class EvaluateConfig:
 
 
 @dataclass(frozen=True)
+class TasteConfig:
+    dir: str = "data/taste"
+    narrow_per_axis: int = 12
+    holdout_per_axis: int = 3
+    overgenerate: float = 1.25
+    short_max_words: int = 120
+    pair_model: str = "claude-sonnet-5"
+    seed: int = 7
+
+
+@dataclass(frozen=True)
 class Config:
     extract: ExtractConfig = field(default_factory=ExtractConfig)
     enrich: EnrichConfig = field(default_factory=EnrichConfig)
     synthesize: SynthesizeConfig = field(default_factory=SynthesizeConfig)
     train: TrainConfig = field(default_factory=TrainConfig)
     evaluate: EvaluateConfig = field(default_factory=EvaluateConfig)
+    taste: TasteConfig = field(default_factory=TasteConfig)
     raw: dict[str, Any] = field(default_factory=dict)
 
 
@@ -160,6 +175,10 @@ def _build_evaluate(section: dict[str, Any]) -> EvaluateConfig:
     return _build_section(EvaluateConfig, section)
 
 
+def _build_taste(section: dict[str, Any]) -> TasteConfig:
+    return _build_section(TasteConfig, section)
+
+
 def load_config(path: str | Path = "config.yaml") -> Config:
     path = Path(path)
     raw: dict[str, Any] = {}
@@ -171,6 +190,7 @@ def load_config(path: str | Path = "config.yaml") -> Config:
         synthesize=_build_synthesize(raw.get("synthesize") or {}),
         train=_build_train(raw.get("train") or {}),
         evaluate=_build_evaluate(raw.get("evaluate") or {}),
+        taste=_build_taste(raw.get("taste") or {}),
         raw=raw,
     )
 

@@ -38,3 +38,8 @@ def test_shipped_config_matches_the_defaults():
 def test_evaluate_config_is_frozen_and_replaceable():
     e = EvaluateConfig()
     assert replace(e, chunk_size=2).chunk_size == 2
+
+
+def test_style_check_defaults(tmp_path):
+    e = load_config(tmp_path / "missing.yaml").evaluate
+    assert (e.style_model, e.style_price_in_per_m, e.style_price_out_per_m) == ("claude-haiku-5-5", 0.10, 0.50)

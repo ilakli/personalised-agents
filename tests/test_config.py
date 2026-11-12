@@ -38,6 +38,20 @@ def test_unknown_keys_are_preserved_but_ignored(tmp_path):
     assert config.extract.session_gap_minutes == 30
 
 
+def test_taste_defaults(tmp_path):
+    config = load_config(tmp_path / "missing.yaml")
+    t = config.taste
+    assert (t.dir, t.narrow_per_axis, t.holdout_per_axis) == ("data/taste", 12, 3)
+    assert (t.overgenerate, t.short_max_words, t.pair_model, t.seed) == (1.25, 120, "claude-sonnet-5", 7)
+
+
+def test_taste_section_is_read(tmp_path):
+    path = tmp_path / "config.yaml"
+    path.write_text("taste:\n  narrow_per_axis: 4\n  dir: elsewhere\n", encoding="utf-8")
+    assert load_config(path).taste.narrow_per_axis == 4
+    assert load_config(path).taste.dir == "elsewhere"
+
+
 def test_require_env_returns_value(monkeypatch):
     monkeypatch.setenv("EXAMPLE_KEY", "value")
     assert require_env("EXAMPLE_KEY") == "value"
