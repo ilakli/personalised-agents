@@ -372,3 +372,30 @@ def test_export_appends_taste_picks_to_preferences(tmp_path, capsys):
     assert sum(json.loads(line).get("reason") == "taste:length" for line in lines) == 1
     assert (tmp_path / "sft_dataset.jsonl").read_text() == (tmp_path / "plain.jsonl").read_text()
     assert "(1 from taste picks; local only; never uploaded)" in capsys.readouterr().out
+
+
+def test_export_survives_a_damaged_pool(tmp_path, capsys):
+    from personalised_agents.synthesize.candidates import write_candidates
+    from personalised_agents.taste.pool import TastePaths
+
+    corpus = tmp_path / "corpus"
+    write_page(PAGE, corpus / "pages")
+    c = cand()
+    write_candidates([c], tmp_path / "cands.jsonl")
+    decisions = tmp_path / "decisions.jsonl"
+    append_decision(decisions, decision(c, "keep"))
+    config = tmp_path / "config.yaml"
+    config.write_text(f"synthesize: {{}}\ntaste: {{dir: {tmp_path / 'taste'}}}\n")
+    paths = TastePaths(tmp_path / "taste")
+    paths.root.mkdir()
+    paths.pool.write_text("{not json\n")
+    code = main([
+        "export", "--config", str(config), "--candidates", str(tmp_path / "cands.jsonl"),
+        "--decisions", str(decisions), "--corpus-dir", str(corpus),
+        "--dataset", str(tmp_path / "d.jsonl"), "--preferences", str(tmp_path / "p.jsonl"),
+    ])
+    assert code == 0
+    captured = capsys.readouterr()
+    assert f"{paths.pool} is unreadable" in captured.err
+    assert "(0 from taste picks" in captured.out
+    assert (tmp_path / "d.jsonl").exists()

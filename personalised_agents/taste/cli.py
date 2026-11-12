@@ -55,13 +55,24 @@ def run(args: argparse.Namespace) -> int:
             if args.profile:
                 return _profile(config, paths)
             return _status(config, paths)
-    except (LockHeld, MissingSecretError) as error:
+    except (LockHeld, MissingSecretError, PoolUnreadable) as error:
         print(str(error), file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         print("\nInterrupted. Everything saved so far is kept, and a pending Claude batch is "
               "collected by the next run. Re-run the same command to continue.", file=sys.stderr)
         return 130
+
+
+class PoolUnreadable(Exception):
+    pass
+
+
+def _pool(paths: TastePaths) -> list:
+    try:
+        return read_pool(paths.pool)
+    except (ValueError, TypeError, KeyError):
+        raise PoolUnreadable(f"{paths.pool} is unreadable; taste --build --force rewrites it.") from None
 
 
 def _confirm(question: str) -> bool:
@@ -75,7 +86,7 @@ def _confirm(question: str) -> bool:
 def _build(args: argparse.Namespace, config: Config, paths: TastePaths) -> int:
     t = config.taste
     pending = pending_meta(paths.state, "pool")
-    if pending is None and paths.pool.exists() and read_pool(paths.pool) and not args.force:
+    if pending is None and not args.force and paths.pool.exists() and _pool(paths):
         print(f"Pairs already exist at {paths.pool}. --force builds new ones and discards your "
               "picks so far.", file=sys.stderr)
         return 1
@@ -117,7 +128,7 @@ def _build(args: argparse.Namespace, config: Config, paths: TastePaths) -> int:
 
 
 def _profile(config: Config, paths: TastePaths) -> int:
-    pool = read_pool(paths.pool)
+    pool = _pool(paths)
     if not pool:
         print("No pairs yet; run taste --build.", file=sys.stderr)
         return 1
@@ -139,7 +150,7 @@ def _profile(config: Config, paths: TastePaths) -> int:
 
 
 def _status(config: Config, paths: TastePaths) -> int:
-    pool = read_pool(paths.pool)
+    pool = _pool(paths)
     if not pool:
         print("No pairs yet; run taste --build.")
         return 0
