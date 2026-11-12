@@ -35,6 +35,8 @@ def make_config(root: Path):
         f"  holdout_path: {q('holdout.json')}\n"
         f"  dataset_path: {q('sft_dataset.jsonl')}\n"
         f"  preferences_path: {q('preferences.jsonl')}\n"
+        "taste:\n"
+        f"  dir: {q('taste')}\n"
         "train:\n"
         f"  models_path: {q('models.json')}\n"
         f"  models_dir: {q('models')}\n"
