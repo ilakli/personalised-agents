@@ -79,10 +79,11 @@ What that means here **(call)**:
 
 - Nothing in the *use* path touches a big lab: chat, library search, and
   flagging involve only the laptop and the hosted open model.
-- **Preparation moves from Claude to OpenAI** (owner's decision, for
-  cost). All preparation goes through one seam with the provider and model
-  named in `config.yaml`, so it can be swapped again — including for an
-  open model — without touching stages.
+- **Preparation stays on Claude** (owner's decision, 2026-11-12, after a
+  price check: Claude and OpenAI charge the same at each tier, so a switch
+  saves nothing). The saving is in which tier a job uses — see project 1b.
+  All preparation stays behind the `claude_batch` seam with the model named
+  per stage in `config.yaml`.
 - Where a plain measurement will do (answer length, amount of markup),
   use it instead of a judge call.
 - Every new thing that leaves the machine is approved first and listed in
@@ -101,7 +102,11 @@ all three are gathered.
 **The style profile.** A short written description of how the person
 likes answers (length, formatting, what comes first, tone), derived from
 their picks, shown to them, and editable — reviewed like the global card.
-Stored at `data/corpus/style.md` **(call)**. It is used in three places:
+The draft is written by fixed sentences, one per settled axis, with no
+model call **(call)**; it lives in `data/taste/profile.json` and the
+person's keep-or-edit is a `style` decision **(call)**. The settled axes
+(from the picks) are what gets scored; the text (possibly edited) is what
+models are told. It is used in three places:
 the synthesis prompts (so every generated training example is written
 that way), the cheat-sheet arm (so the comparison stays fair: the base
 model is told the same thing), and the style score below. It does **not**
@@ -113,7 +118,7 @@ stay as they are; style is scored in its own column.
 gains one pointer: which run is in use **(call)**. Compare, deploy and
 rollback all read it.
 
-## The six projects, in order
+## The projects, in order
 
 ### 1. Land the page reader
 
@@ -124,32 +129,19 @@ on `pr-1`, merge it (a fast-forward), confirm `personalised-agents status`
 reads the corpus. No design needed. The merge waits for the owner's
 explicit go-ahead; approving this page is not that go-ahead.
 
-### 1b. Move preparation to OpenAI
+### 1b. Cheaper tiers
 
-Comes before taste, because taste triggers the largest preparation spend
-(the pair pool and regenerating ~3,000 training examples).
+Done as the first task of the taste plan, not a project of its own.
 
-- A preparation seam that stages call instead of `claude_batch` directly,
-  with an OpenAI implementation using its batch interface; the Claude one
-  stays as an alternative behind the same seam **(call)**.
-- The rules carry over: strict JSON, no hidden reasoning in outputs, state
-  saved before each remote call, an estimate and confirmation before
-  spending. Estimates use OpenAI prices, checked at spec time.
-- Prompts and validators were tuned against Claude. Each stage's prompt is
-  re-checked on a small sample before a full run; expect some rework.
-- Work already produced by Claude (page summaries, clusters) is kept, not
-  redone **(call)**.
-- README's "What leaves your machine" changes recipient for every
-  preparation step.
-- **The arena swaps roles** (owner's decision): the OpenAI model judges,
-  and Claude becomes the frontier contestant, so no model judges its own
-  family. Answering the eval questions as that contestant is Claude's only
-  remaining job. This changes the judge and one arm, so existing
-  judgments and that arm's answers are run again.
-
-Done when: every preparation step runs on OpenAI from config alone, a
-sample from each stage passes its validators at a rate close to today's,
-and the arena runs with an OpenAI judge and a Claude contestant.
+- Page summaries move from Claude Haiku 4.5 ($1 / $5 per million tokens)
+  to Claude Haiku 5.5 ($0.10 / $0.50): a config change.
+- Training-example synthesis stays on Claude Sonnet 5 for now. Whether a
+  small model writes examples well enough is an experiment for later: the
+  examples set the quality of the trained model.
+- New small jobs (scoring style on the axes that cannot be counted) use
+  Haiku 5.5.
+- The arena is unchanged: Claude judges, a GPT model is the frontier
+  contestant.
 
 ### 2. Taste
 
@@ -169,11 +161,13 @@ and the arena runs with an OpenAI judge and a Claude contestant.
   person sits down **(call)**. Narrowing happens on the laptop with no
   further calls: after each twenty or so picks, axes answered consistently
   are retired and unclear ones are drawn again from the pool in a
-  different setting. About sixty picks, one sitting. Unshown pairs are an
+  different setting. An axis is settled when one side leads by four among
+  at least six picks; it is dropped as "no clear preference" after twelve
+  **(call)**. About fifty to sixty picks, one sitting. Unshown pairs are an
   accepted cost.
 - **Profile.** After the last pick the style profile is drafted from the
-  picks (one preparation call) and reviewed. Edited "neither" answers
-  count as evidence for it.
+  settled axes and reviewed in a `style` tab. "Neither" picks do not move
+  an axis; the person adds any nuance by editing the text **(call)**.
 - **Into training.** `synthesize` reads the profile; examples are
   generated in that style rather than rewritten afterwards **(call)** —
   the run has to regenerate its examples anyway. In round 1 taste reaches
@@ -181,8 +175,8 @@ and the arena runs with an OpenAI judge and a Claude contestant.
   not training rows **(call)**; `export` just gathers them into
   `preferences.jsonl`. (Flags are different — project 4.)
 - **Style score.** Two separate checks **(call)**:
-  1. *Does the profile describe the person?* About a fifth of the pool's
-     questions are set aside before picking begins; narrowing and the
+  1. *Does the profile describe the person?* Three pairs per axis are set
+     aside before picking begins; narrowing and the
      profile never see their picks. The report says how many of those
      picks the profile predicts (for example "10 of 12"). "Neither" picks
      in this slice are left out of the count. A small number, reported as
