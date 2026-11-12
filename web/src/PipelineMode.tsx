@@ -34,7 +34,7 @@ interface PipelineStatus {
 
 const GLYPH: Record<string, string> = { done: "✓", review: "●", ready: "▶", blocked: "·", stale: "!", running: "…" };
 const KEY_LABELS: [string, string][] = [["anthropic", "Anthropic"], ["together", "Together"], ["openai", "OpenAI"], ["modal", "Modal"]];
-const REVIEW_TABS = new Set(["domains", "pages", "examples", "intent"]);
+const REVIEW_TABS = new Set(["domains", "pages", "examples", "intent", "taste", "style"]);
 const ACTIONABLE = new Set(["review", "ready", "stale"]);
 
 export function PipelineMode({ openTab }: { openTab: (mode: Mode) => void }) {
