@@ -523,3 +523,20 @@ def test_an_interrupted_style_batch_is_collected_not_resent(env):
     assert evaluate(env, "--yes") == 0
     assert len(style_submissions(env)) == 1
     assert len(read_records(paths.style)) == 16
+
+
+def test_a_stored_blank_answer_is_not_phantom_style_work(env):
+    build_and_freeze(env)
+    review_style(env, {"tone": "blunt"})
+    assert evaluate(env, "--yes") == 0
+    paths = EvalPaths(env.eval)
+    first = read_records(paths.answers)[0]
+    blank = {**first, "text": ""}
+    with paths.answers.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(blank) + "\n")
+    kept = [r for r in read_records(paths.style)
+            if (r["item"], r["arm"]) != (first["item"], first["arm"])]
+    paths.style.write_text("".join(json.dumps(r) + "\n" for r in kept), encoding="utf-8")
+    run = plan_run(load_config(env.config), paths, load_evalset(paths.evalset), gpt_available=False)
+    assert run.style_checks == []
+    assert not run.has_work

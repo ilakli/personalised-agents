@@ -129,8 +129,8 @@ def plan_run(config: Config, paths: EvalPaths, evalset: Evalset, *, gpt_availabl
     done = done_style(read_records(paths.style), evalset.sha256, e.style_model)
     pending_style_meta = pending_meta(paths.state, "style") or {}
     # Answers still to be generated count too (placeholder text), so the run shows its full cost.
-    coming = {key: {"text": "(to be generated)"} if not answer["text"] else answer
-              for key, answer in projected.items()}
+    coming = {**answers, **{(request.key.split("|", 1)[0], name): {"text": "(to be generated)"}
+                            for name, requests in plan.items() for request in requests}}
     style_checks = plan_style_checks(evalset, coming, ctx.arms, axes,
                                      done=done | pending_style(pending_style_meta))
     estimate = estimate_run(vllm_answers=vllm_count, gpt_answers=gpt_count,
