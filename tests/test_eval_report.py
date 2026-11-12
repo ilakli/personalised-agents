@@ -251,3 +251,19 @@ def test_style_section_with_a_profile(report_data):
 def test_profile_check_with_nothing_to_count(report_data):
     data = replace(report_data, style_axes={"length": "short"}, holdout=(0, 0, 3))
     assert "Profile check: no held-out picks to check against." in build_report(data)[0]
+
+
+def test_reviewed_profile_with_nothing_settled_is_not_reported_missing(report_data):
+    data = replace(report_data, style_reviewed=True, style_axes={}, holdout=(0, 0, 3))
+    markdown = build_report(data)[0]
+    assert "The reviewed style profile has no settled preferences: style was not scored." in markdown
+    assert "No reviewed style profile" not in markdown
+    assert "Profile check: no held-out picks to check against." in markdown
+
+
+def test_unreadable_pool_costs_only_the_profile_check_line(report_data):
+    data = replace(report_data, style_reviewed=True, style_axes={"length": "short"},
+                   holdout_note="/x/pool.jsonl is unreadable.")
+    markdown = build_report(data)[0]
+    assert "Profile check: /x/pool.jsonl is unreadable." in markdown
+    assert "| Arm | length: short" in markdown

@@ -540,3 +540,14 @@ def test_a_stored_blank_answer_is_not_phantom_style_work(env):
     run = plan_run(load_config(env.config), paths, load_evalset(paths.evalset), gpt_available=False)
     assert run.style_checks == []
     assert not run.has_work
+
+
+def test_a_damaged_pool_costs_only_the_profile_check_line(env, capsys):
+    build_and_freeze(env)
+    review_style(env, {"tone": "blunt"})
+    pool = env.tmp / "taste" / "pool.jsonl"
+    pool.write_text("{not json\n", encoding="utf-8")
+    assert evaluate(env, "--yes") == 0
+    report = (env.eval / "report.md").read_text(encoding="utf-8")
+    assert f"Profile check: {pool} is unreadable." in report
+    assert "## Leaderboard" in report
