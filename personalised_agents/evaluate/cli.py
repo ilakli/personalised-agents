@@ -407,17 +407,23 @@ def _write_report(config: Config, paths: EvalPaths, evalset: Evalset, ctx: Conte
     unjudged = len(plan_battles(evalset, answers, ctx.arms,
                                 excluded={"finetuned": ctx.excluded}, done=done_battles))
     axes = ctx.style.axes if ctx.style else {}
-    holdout = None
+    holdout, holdout_note = None, None
     if ctx.style:
-        pool = read_pool(TastePaths(Path(config.taste.dir)).pool)
-        decisions = load_effective_decisions(config.enrich.decisions_path)
-        holdout = holdout_check(pool, taste_verdicts(decisions, pool), axes)
+        pool_path = TastePaths(Path(config.taste.dir)).pool
+        try:
+            pool = read_pool(pool_path)
+        except (ValueError, TypeError, KeyError):
+            holdout_note = f"{pool_path} is unreadable."
+        else:
+            decisions = load_effective_decisions(config.enrich.decisions_path)
+            holdout = holdout_check(pool, taste_verdicts(decisions, pool), axes)
     markdown, summary = build_report(ReportData(
         evalset=evalset, arms=ctx.arms, answers=answers, judgments=judgments,
         judge_model=e.judge_model, excluded=ctx.excluded, skipped=ctx.skipped,
         unjudged=unjudged, contamination_note=ctx.contamination_note, seed=e.seed,
         style_axes=axes, style_records=read_records(paths.style), style_model=e.style_model,
         short_max_words=config.taste.short_max_words, holdout=holdout,
+        holdout_note=holdout_note, style_reviewed=ctx.style is not None,
     ))
     paths.root.mkdir(parents=True, exist_ok=True)
     paths.report.write_text(markdown, encoding="utf-8")

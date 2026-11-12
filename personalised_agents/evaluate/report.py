@@ -253,6 +253,8 @@ class ReportData:
     style_model: str = ""
     short_max_words: int = 120
     holdout: tuple[int, int, int] | None = None
+    holdout_note: str | None = None
+    style_reviewed: bool = False
 
 
 def _pct(value: float | None) -> str:
@@ -290,10 +292,25 @@ def _check_tally(data: ReportData, kind: str, field: str) -> dict[str, tuple[int
     return {arm: (yes, checked) for arm, (yes, checked) in counts.items()}
 
 
+def _profile_check(data: ReportData) -> list[str]:
+    if data.holdout_note:
+        return [f"Profile check: {data.holdout_note}", ""]
+    if data.holdout is None:
+        return []
+    predicted, counted, left_out = data.holdout
+    if counted > 0:
+        return [f"Profile check: the profile predicts {predicted} of {counted} held-out picks "
+                f'({left_out} left out: "neither", or no clear preference on that axis).', ""]
+    return ["Profile check: no held-out picks to check against.", ""]
+
+
 def _style_section(data: ReportData, names: list[str], summary: list[str]) -> list[str]:
     lines = ["## Style", ""]
     if not data.style_axes:
-        return lines + ["No reviewed style profile: style was not scored.", ""]
+        if not data.style_reviewed:
+            return lines + ["No reviewed style profile: style was not scored.", ""]
+        return (lines + ["The reviewed style profile has no settled preferences: "
+                         "style was not scored.", ""] + _profile_check(data))
     table = style_table(data.evalset, data.answers, data.arms, data.style_records, data.style_axes,
                         style_model=data.style_model, short_max_words=data.short_max_words)
     axes = [(axis, data.style_axes[axis]) for axis, _, _ in AXES if axis in data.style_axes]
@@ -315,13 +332,7 @@ def _style_section(data: ReportData, names: list[str], summary: list[str]) -> li
         lines.append(f"| {name} | {cells} | {cell(row['all'])} |")
         overall.append((name, row["all"][0] / row["all"][1]))
     lines.append("")
-    if data.holdout is not None:
-        predicted, counted, left_out = data.holdout
-        if counted > 0:
-            lines += [f"Profile check: the profile predicts {predicted} of {counted} held-out picks "
-                      f'({left_out} left out: "neither", or no clear preference on that axis).', ""]
-        else:
-            lines += ["Profile check: no held-out picks to check against.", ""]
+    lines += _profile_check(data)
     if overall:
         overall.sort(key=lambda pair: -pair[1])
         summary.append("Style match: " + ", ".join(f"{name} {share:.0%}" for name, share in overall))
