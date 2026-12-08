@@ -13,6 +13,12 @@ extract:
   browsers: [auto]
   output_path: data/history.jsonl
 
+capture:
+  # Local 127.0.0.1 receiver for the Chrome capture extension (`extension/`).
+  port: 18423
+  captures_dir: data/captures
+  token_path: data/capture_token
+
 enrich:
   # How many top pages (by visits x dwell) to fetch and summarise.
   top_pages: 1500
@@ -33,6 +39,11 @@ enrich:
   # Extra privacy-blocklist keywords (matched against hostname and path),
   # e.g. [gamble, crypto]. Extends the built-in defaults; cannot remove them.
   blocklist_extra: []
+  # Domains kept in trails/trends without consuming top_pages HTTP fetch slots
+  # (unless a local capture exists in data/captures/ for that URL).
+  trails_only_domains: []
+  captures_dir: data/captures
+  browser_profile_dir: data/browser_profile
   decisions_path: data/decisions.jsonl
   review_dir: data/review
   corpus_dir: data/corpus
