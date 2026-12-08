@@ -25,6 +25,9 @@ After you approve:
   ends. The open-weight arms run there on a rented GPU.
 - **OpenAI** (only if `OPENAI_API_KEY` is set when you run `evaluate`)
   receives the eval questions, for the GPT comparison arm.
+- **GitHub** (only if you explicitly run `import --github`) receives API
+  requests for the `github.com` repository/issue paths in your kept history
+  using your own `GITHUB_TOKEN` or local `gh` CLI session.
 - **Anthropic**, during `evaluate`, also receives the summaries of the pages
   the questions are drawn from, every arm's answers for judging, and the
   same background the cheat sheet holds (your profile and reviewed
@@ -152,6 +155,53 @@ Re-running `enrich --confirmed` keeps every page it has already read, with
 its summary, and reads again only new and title-only pages, so an
 interrupted run resumes and a corpus built before this upgrades in place.
 A page from an older corpus whose site no longer answers keeps what it had.
+Search-engine result URLs (Google, DuckDuckGo, Kagi, etc.) are parsed for
+their query string into `trails.jsonl` and skipped during HTTP fetching so
+they do not waste `top_pages` slots. Configure `enrich.trails_only_domains`
+in `config.yaml` for dashboards you want tracked in trails without HTTP
+fetching.
+
+**Capturing logged-in, JS-rendered, and ephemeral pages locally:**
+
+- **Chrome extension (`extension/`):** load `extension/` unpacked in
+  `chrome://extensions` (Developer Mode), run
+  `uv run personalised-agents capture --token` to copy the local token into
+  the extension popup, and run `uv run personalised-agents capture --serve`
+  (or `--install-launchd` on macOS for login auto-start). After 15 seconds of
+  visible dwell (skipping incognito and sensitive domains), clean text and
+  metadata are queued in IndexedDB and flushed strictly to `127.0.0.1` into
+  `data/captures/` (or exported via 1-click `.jsonl` and loaded with
+  `capture --import-jsonl`). `enrich --confirmed` always checks
+  `data/captures/` first before HTTP fetching, and still enforces your domain
+  review gate before anything goes to Claude.
+- **Official exports, local folders, and GitHub connector (`import`):**
+  list all built-in connectors with `uv run personalised-agents import --list`:
+
+      uv run personalised-agents import --folder ~/Notes              # .md, .txt, .docx, .html, optional .pdf
+      uv run personalised-agents import --chatgpt ~/Downloads/chatgpt-export.zip
+      uv run personalised-agents import --claude  ~/Downloads/claude-export.zip
+      uv run personalised-agents import --goodreads ~/Downloads/goodreads_library_export.csv
+      uv run personalised-agents import --github                      # uses GITHUB_TOKEN or local `gh` CLI
+
+- **Agent-ready MCP server & skill (`mcp`, `skills/personalised-agents/SKILL.md`):**
+  point any MCP-compatible agent (Antigravity, Claude Code, Cursor, Codex) at
+  `uv run personalised-agents mcp` (local-only stdio JSON-RPC; zero external
+  network calls). Your agent can inspect pipeline state (`pa_status`), check
+  corpus coverage (`pa_corpus_summary`), and push documents from *any* other
+  connector it already has (Google Docs, Notion, GitHub, Slack, Obsidian) into
+  `data/captures/` via `pa_ingest_documents` or `capture --import-jsonl -`.
+  Every ingested item passes through the privacy blocklist and waits for your
+  domain approval in `curate` before leaving your machine.
+
+- **Optional local Playwright backfill:** for historical pages still left
+  title-only by plain HTTP (JS-heavy or bot-protected sites), install
+  Playwright (`uv sync --extra browser && uv run --extra browser playwright install chromium`)
+  and run `uv run --extra browser personalised-agents enrich --confirmed --browser`
+  (signed out by default). To backfill chosen logged-in sites without touching
+  your main Chrome profile, run
+  `uv run --extra browser personalised-agents enrich --browser-login`
+  to sign into those sites in a dedicated `data/browser_profile/`, then pass
+  `--browser --use-profile`.
 
 `enrich --confirmed` also writes `data/corpus/clusters.json` (interest
 cluster membership). A corpus built before that file existed needs one

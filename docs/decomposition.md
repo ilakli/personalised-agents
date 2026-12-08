@@ -20,7 +20,10 @@ second one.
 | Package | Owns |
 |---|---|
 | `extract/` | browser databases → records → sessions → `data/history.jsonl` (chromium, firefox, safari, takeout, discovery, dbcopy, timestamps, sessions, records, pipeline, cli) |
-| `enrich/` | privacy filter (`filtering`), domain gate (`gate`), `content` (read one page: structured data, text, the check against the browser's title), `fetch`, `summarise`, `scoring`, `clusters`, `profile`, `trends`, `trails`; the intent layer (`intent`, `intent_prompts`, `intent_validate`, `intent_run`); `cli` |
+| `capture/` | local-only 127.0.0.1 receiver, IndexedDB-backed extension ingest, `data/captures/` store, optional macOS LaunchAgent (`store`, `server`, `launchd`, `cli`) |
+| `importers/` | built-in data connectors → `data/captures/`: `folder` (`.md`/`.txt`/`.docx`/`.html`/optional `.pdf`), `ai_chats` (ChatGPT & Claude exports), `goodreads` (CSV), `github` (official REST API via `GITHUB_TOKEN`/`gh`), `registry` (shared connector catalog), `cli` |
+| `mcp/` | zero-dependency local-only stdio MCP server (`server`, `cli`) exposing `pa_status`, `pa_capture_status`, `pa_corpus_summary`, `pa_list_connectors`, and `pa_ingest_documents` |
+| `enrich/` | privacy filter (`filtering`), domain gate (`gate`), `search` (search-query parsing), `content` (read one page: structured data, text, the check against the browser's title), `fetch` (prefers `data/captures/` before HTTP), `browser_fetch` (optional Playwright fallback), `summarise`, `scoring`, `clusters`, `profile`, `trends`, `trails`; the intent layer (`intent`, `intent_prompts`, `intent_validate`, `intent_run`); `cli` |
 | `curate/` | `store.py`: review decisions (append-only, effective = last per item); `cli.py` launches the web app |
 | `synthesize/` | `inputs` (corpus bundle, held-out split), `prompts`, `candidates`, `validate`, `generic`, `cli` |
 | `taste/` | `measure` (which side a text is on), `pool` (axes, pairs, files), `prompts`, `narrowing` (when an axis settles), `profile` (draft, review, preferences), `cli` |
@@ -41,6 +44,21 @@ second one.
 | `server/keys.ts` | which API keys are set — never their values |
 | `server/index.ts` | entry point (127.0.0.1) |
 | `src/App.tsx` | tabs; `src/<Name>Mode.tsx` one per tab; `src/useReview.ts` review state; `src/api.ts` fetch with the token; `src/keys.ts` keyboard guard; `src/TasteMode.tsx` and `src/StyleMode.tsx` are the taste and style tabs |
+
+**Browser extension — `extension/` (Manifest V3, zero-build JS)**
+
+| File | Owns |
+|---|---|
+| `manifest.json` | MV3 permissions (`storage`, `tabs`, `alarms`, `http://127.0.0.1/*` only) |
+| `blocklist.js` | mirrors `enrich/filtering.py` + skips localhost and user-excluded domains |
+| `extractor.js` | live-DOM readable text + JSON-LD/OpenGraph metadata extraction |
+| `content.js` | visible dwell timer (default 15s) and SPA navigation tracking |
+| `db.js`, `background.js` | durable IndexedDB queue and local `127.0.0.1` batch flusher |
+| `popup.html`, `popup.js`, `popup.css` | status, pause, per-site exclude, manual capture, flush, `.jsonl` export |
+
+**Agent skill — `skills/personalised-agents/SKILL.md`**
+
+Portable instructions so any MCP/CLI coding agent (Antigravity, Claude Code, Cursor, Codex) can check status, bridge external user connectors into `pa_ingest_documents`, and respect privacy and cost gates.
 
 ## Import direction
 

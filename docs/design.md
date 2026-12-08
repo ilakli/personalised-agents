@@ -38,6 +38,8 @@ run stands and what to do next.
 
 ```
 data/history.jsonl                     extract
+data/captures/*.json, capture_token    capture / import (local extension + AI chat exports)
+data/browser_profile/                  enrich --browser-login (optional dedicated profile)
 data/review/candidate_domains.json     enrich --filter
 data/decisions.jsonl                   every review in the app (append-only)
 data/corpus/pages/*.json               enrich --confirmed (text + summary)
