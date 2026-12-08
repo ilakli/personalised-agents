@@ -1,7 +1,27 @@
 // @vitest-environment jsdom
+import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
-import blocklist from "../../extension/blocklist.js";
-import extractor from "../../extension/extractor.js";
+
+const require = createRequire(import.meta.url);
+const blocklist = require("../../extension/blocklist.js") as {
+  isBlockedUrl: (url: string, opts?: { excludedDomains?: string[]; extraKeywords?: string[] }) => boolean;
+};
+const extractor = require("../../extension/extractor.js") as {
+  extractPage: (
+    doc: Document,
+    pageUrl: string,
+    dwellSeconds: number,
+  ) => {
+    url: string;
+    title: string;
+    text: string | null;
+    kind: string;
+    metadata: Record<string, unknown>;
+    canonical_url: string | null;
+    dwell_seconds: number;
+    source: string;
+  };
+};
 
 describe("extension blocklist", () => {
   it("blocks sensitive host keywords, path keywords, secret params, and localhost", () => {
