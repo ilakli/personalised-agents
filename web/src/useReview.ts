@@ -40,6 +40,7 @@ export function useReview(mode: string) {
   const pendingRef = useRef<Recorded[]>([]);
   const flushing = useRef(false);
   const inFlightCount = useRef(0);
+  const queryRef = useRef<string>("");
 
   const setPending = useCallback(
     (next: Recorded[]) => {
@@ -94,19 +95,24 @@ export function useReview(mode: string) {
     );
   }, [postBatch, setPending]);
 
-  const load = useCallback(async () => {
-    try {
-      const queue = await getJson(`/api/queue/${mode}`);
-      const { items, decided, total, ...rest } = queue;
-      setItems(items);
-      setDecided(decided);
-      setTotal(total);
-      setPosition(0);
-      setExtra(rest);
-    } catch (err) {
-      console.error(`useReview: failed to load queue for mode "${mode}"`, err);
-    }
-  }, [mode]);
+  const load = useCallback(
+    async (query?: string) => {
+      if (query !== undefined) queryRef.current = query;
+      const suffix = queryRef.current ? `?${queryRef.current}` : "";
+      try {
+        const queue = await getJson(`/api/queue/${mode}${suffix}`);
+        const { items, decided, total, ...rest } = queue;
+        setItems(items);
+        setDecided(decided);
+        setTotal(total);
+        setPosition(0);
+        setExtra(rest);
+      } catch (err) {
+        console.error(`useReview: failed to load queue for mode "${mode}"`, err);
+      }
+    },
+    [mode],
+  );
 
   const retract = useCallback(
     async (itemId: string) => {

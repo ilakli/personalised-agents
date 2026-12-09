@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { join } from "node:path";
+import { arenaQueue } from "./arena";
 import { domainsQueue, examplesQueue, intentQueue, pagesQueue } from "./queue";
 import { styleQueue, tasteQueue } from "./taste";
 import { keyPresence } from "./keys";
@@ -14,6 +15,7 @@ const REVIEW_VERDICTS: Record<string, Set<string>> = {
   intent: new Set(["keep", "edit", "reject", "undecided"]),
   taste: new Set(["a", "b", "neither", "undecided"]),
   style: new Set(["keep", "edit", "undecided"]),
+  arena: new Set(["a", "b", "tie", "undecided"]),
 };
 const nonBlank = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
 const REASON_CODES = new Set(["hallucinated", "generic", "wrong-tone", "bad-grounding", "other"]);
@@ -91,6 +93,7 @@ export function makeApp(options: {
     if (mode === "intent") return c.json(intentQueue(dataDir));
     if (mode === "taste") return c.json(tasteQueue(dataDir));
     if (mode === "style") return c.json(styleQueue(dataDir));
+    if (mode === "arena") return c.json(arenaQueue(dataDir, c.req.query("pair")));
     return c.text("unknown mode", 404);
   });
 

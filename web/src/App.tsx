@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ArenaMode } from "./ArenaMode";
 import { DomainsMode } from "./DomainsMode";
 import { ExamplesMode } from "./ExamplesMode";
 import { IntentMode } from "./IntentMode";
@@ -9,9 +10,9 @@ import { StyleMode } from "./StyleMode";
 import { TasteMode } from "./TasteMode";
 import { useReview } from "./useReview";
 
-export type ReviewMode = "domains" | "pages" | "examples" | "intent" | "taste" | "style";
+export type ReviewMode = "domains" | "pages" | "examples" | "intent" | "taste" | "style" | "arena";
 export type Mode = "pipeline" | ReviewMode;
-const MODES: Mode[] = ["pipeline", "domains", "pages", "examples", "intent", "taste", "style"];
+const MODES: Mode[] = ["pipeline", "domains", "pages", "examples", "intent", "taste", "style", "arena"];
 
 export function App({ initialMode = "pipeline" }: { initialMode?: Mode }) {
   const [mode, setMode] = useState<Mode>(initialMode);
@@ -37,7 +38,7 @@ function ModeView({ mode }: { mode: ReviewMode }) {
     // to no-op while their edit/reject panel is open, which App has no
     // visibility into) — see ExamplesMode's and IntentMode's own guardedKey
     // listeners.
-    if (mode === "examples" || mode === "intent" || mode === "taste" || mode === "style") return;
+    if (mode === "examples" || mode === "intent" || mode === "taste" || mode === "style" || mode === "arena") return;
     const onKey = guardedKey((key) => {
       if (key === "k") review.verdict("keep");
       else if (key === "v") review.verdict("veto");
@@ -82,6 +83,8 @@ function ModeView({ mode }: { mode: ReviewMode }) {
         <TasteMode review={review} />
       ) : mode === "style" ? (
         <StyleMode review={review} />
+      ) : mode === "arena" ? (
+        <ArenaMode review={review} />
       ) : (
         <ExamplesMode review={review} />
       )}
