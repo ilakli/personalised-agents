@@ -309,8 +309,15 @@ def baselines_step(s: Snapshot, evalset: Step, style: Step) -> Step:
                   + sum(1 for c in run.checks if c[1] in names)
                   + sum(1 for c in run.style_checks if c[1] in names))
     if missing or judgements or run.pending_judge or run.pending_style:
-        return _with_key(s, "baselines", title, "ready", "evaluate-run", "anthropic",
-                         _waiting(_to_go(missing, judgements), run))
+        summary = _waiting(_to_go(missing, judgements), run)
+        if judgements or run.pending_judge or run.pending_style:
+            return _with_key(s, "baselines", title, "ready", "evaluate-run", "anthropic", summary)
+        return Step("baselines", title, "ready", summary=summary, actions=["evaluate-run"])
+    if s.config.evaluate.judge_mode == "human":
+        done_baseline = next((m for m in s.human_arena if m.primary_arm != "finetuned" and m.complete), None)
+        if done_baseline is not None:
+            return Step("baselines", title, "done", summary=done_baseline.one_line(), tab="arena")
+        return Step("baselines", title, "done", summary="answers ready (blind test in arena)", tab="arena")
     check = s.pretraining
     if check is None:
         return Step("baselines", title, "done", summary="judged")
@@ -433,6 +440,14 @@ def finetuned_step(s: Snapshot, evalset: Step) -> Step:
                   + sum(1 for c in run.checks if c[1] == "finetuned")
                   + sum(1 for c in run.style_checks if c[1] == "finetuned"))
     if missing or judgements or run.pending_judge or run.pending_style:
-        return _with_key(s, "finetuned", title, "ready", "evaluate-run", "anthropic",
-                         _waiting(_to_go(missing, judgements), run))
+        summary = _waiting(_to_go(missing, judgements), run)
+        if judgements or run.pending_judge or run.pending_style:
+            return _with_key(s, "finetuned", title, "ready", "evaluate-run", "anthropic", summary)
+        return Step("finetuned", title, "ready", summary=summary, actions=["evaluate-run"])
+    if s.config.evaluate.judge_mode == "human":
+        matchup = next((m for m in s.human_arena if m.primary_arm == "finetuned"), None)
+        if matchup is not None:
+            state = "done" if matchup.complete else "review"
+            return Step("finetuned", title, state, summary=matchup.one_line(), tab="arena")
+        return Step("finetuned", title, "done", summary="answers ready", tab="arena")
     return Step("finetuned", title, "done", summary=s.leaderboard_line or "judged")

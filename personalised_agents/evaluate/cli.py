@@ -17,6 +17,7 @@ import os
 import sys
 from collections import Counter
 from contextlib import ExitStack
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -58,6 +59,7 @@ from personalised_agents.evaluate.evalset import (
     render_draft,
     write_evalset,
 )
+from personalised_agents.evaluate.human import summarize_human_arena
 from personalised_agents.evaluate.judge import (
     build_judge_batch,
     done_keys,
@@ -113,11 +115,18 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     mode.add_argument("--smoke", action="store_true", help="check the Modal setup (a few cents)")
     parser.add_argument("--force", action="store_true", help="rebuild or re-freeze over existing files")
     parser.add_argument("--yes", action="store_true", help="skip the cost confirmation")
+    parser.add_argument(
+        "--claude-judge",
+        action="store_true",
+        help="opt into legacy automated Claude judging (default is blind human judging in curate)",
+    )
     parser.set_defaults(func=run)
 
 
 def run(args: argparse.Namespace) -> int:
     config = load_config(args.config)
+    if getattr(args, "claude_judge", False):
+        config = replace(config, evaluate=replace(config.evaluate, judge_mode="claude"))
     paths = EvalPaths(Path(config.evaluate.eval_dir))
     try:
         with TrainLock(paths.lock, process="evaluate") as lock:
@@ -277,10 +286,15 @@ def _evaluate(args: argparse.Namespace, config: Config, paths: EvalPaths) -> int
               f"{evalset.holdout_fraction}, or rebuild and re-freeze the eval set.", file=sys.stderr)
         return 1
     clear_modal_leftover(paths.state)
-    client = make_batch_client(config)
     run = plan_run(config, paths, evalset,
                    gpt_available=bool(os.environ.get("OPENAI_API_KEY", "").strip()))
     ctx, plan, battles, checks = run.ctx, run.plan, run.battles, run.checks
+    needs_claude = bool(
+        (e.judge_mode == "claude" and (battles or checks or run.pending_judge))
+        or run.style_checks
+        or run.pending_style
+    )
+    client = make_batch_client(config) if needs_claude else None
     if run.vllm_count and not modal_configured():
         print(MODAL_SETUP_HINT, file=sys.stderr)
         return 1
@@ -297,7 +311,10 @@ def _evaluate(args: argparse.Namespace, config: Config, paths: EvalPaths) -> int
         print(f"Eval set {evalset.sha256[:12]}: {len(evalset.items)} questions.")
         for name, requests in plan.items():
             print(f"  generate {len(requests):>4} answers: {name}")
-        print(f"  judge    {len(battles):>4} battles + {len(checks)} yes/no checks ({e.judge_model})")
+        if e.judge_mode == "claude":
+            print(f"  judge    {len(battles):>4} battles + {len(checks)} yes/no checks ({e.judge_model})")
+        else:
+            print("  judge    blind human arena in `curate` (`arena` tab; $0 Anthropic judge)")
         if run.style_checks:
             print(f"  score    {len(run.style_checks):>4} style checks ({e.style_model})")
         print(f"Cost: ~${estimate.total:.2f} (Modal ~${estimate.modal_usd:.2f}, OpenAI "
@@ -315,7 +332,8 @@ def _evaluate(args: argparse.Namespace, config: Config, paths: EvalPaths) -> int
                                 "narratives (the judge's background)")
         elif run.style_checks:
             destinations.append("Anthropic: questions and answers (style checks)")
-        print("Sends to " + "; ".join(destinations) + ".")
+        if destinations:
+            print("Sends to " + "; ".join(destinations) + ".")
         if run.pending_judge or run.pending_style:
             print("Also collecting the Claude batch an interrupted run left pending "
                   "(already paid for).")
@@ -329,8 +347,10 @@ def _evaluate(args: argparse.Namespace, config: Config, paths: EvalPaths) -> int
 
     if plan:
         _generate(config, paths, evalset, ctx, plan)
-    _judge(client, config, paths, evalset, ctx)
-    _style(client, config, paths, evalset, ctx)
+    if e.judge_mode == "claude":
+        _judge(client, config, paths, evalset, ctx)
+    if client is not None:
+        _style(client, config, paths, evalset, ctx)
     return _write_report(config, paths, evalset, ctx)
 
 
@@ -403,9 +423,13 @@ def _write_report(config: Config, paths: EvalPaths, evalset: Evalset, ctx: Conte
     e = config.evaluate
     answers = current_answers(read_records(paths.answers), evalset.sha256, ctx.arms)
     judgments = read_records(paths.judgments)
-    done_battles, _ = done_keys(judgments, evalset.sha256, e.judge_model)
-    unjudged = len(plan_battles(evalset, answers, ctx.arms,
-                                excluded={"finetuned": ctx.excluded}, done=done_battles))
+    unjudged = 0
+    if e.judge_mode == "claude":
+        done_battles, _ = done_keys(judgments, evalset.sha256, e.judge_model)
+        unjudged = len(plan_battles(evalset, answers, ctx.arms,
+                                    excluded={"finetuned": ctx.excluded}, done=done_battles))
+    decisions = load_effective_decisions(config.enrich.decisions_path)
+    human_arena = summarize_human_arena(evalset, ctx.arms, answers, decisions)
     axes = ctx.style.axes if ctx.style else {}
     holdout, holdout_note = None, None
     if ctx.style:
@@ -415,7 +439,6 @@ def _write_report(config: Config, paths: EvalPaths, evalset: Evalset, ctx: Conte
         except (ValueError, TypeError, KeyError):
             holdout_note = f"{pool_path} is unreadable."
         else:
-            decisions = load_effective_decisions(config.enrich.decisions_path)
             holdout = holdout_check(pool, taste_verdicts(decisions, pool), axes)
     markdown, summary = build_report(ReportData(
         evalset=evalset, arms=ctx.arms, answers=answers, judgments=judgments,
@@ -424,6 +447,7 @@ def _write_report(config: Config, paths: EvalPaths, evalset: Evalset, ctx: Conte
         style_axes=axes, style_records=read_records(paths.style), style_model=e.style_model,
         short_max_words=config.taste.short_max_words, holdout=holdout,
         holdout_note=holdout_note, style_reviewed=ctx.style is not None,
+        judge_mode=e.judge_mode, human_arena=human_arena,
     ))
     paths.root.mkdir(parents=True, exist_ok=True)
     paths.report.write_text(markdown, encoding="utf-8")

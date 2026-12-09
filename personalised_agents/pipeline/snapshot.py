@@ -23,6 +23,7 @@ from personalised_agents.evaluate.arms import AdapterInfo, current_adapter
 from personalised_agents.evaluate.backends import modal_configured
 from personalised_agents.evaluate.batches import pending_meta
 from personalised_agents.evaluate.evalset import Evalset, EvalsetError, load_evalset
+from personalised_agents.evaluate.human import HumanArenaMatchup, summarize_human_arena
 from personalised_agents.evaluate.planning import RunPlan, plan_run
 from personalised_agents.evaluate.report import leaderboard, pretraining_check, reconcile
 from personalised_agents.evaluate.sources import FAMILIES
@@ -240,6 +241,13 @@ class Snapshot:
             return None
         with reading(self.eval_paths.root):  # state.json, records, the corpus, models.json
             return plan_run(self.config, self.eval_paths, evalset, gpt_available=self.has_key("openai"))
+
+    @cached_property
+    def human_arena(self) -> list[HumanArenaMatchup]:
+        run = self.run_plan
+        if run is None or not hasattr(run, "evalset"):
+            return []
+        return summarize_human_arena(run.evalset, run.ctx.arms, run.answers, self.decisions)
 
     @cached_property
     def outcomes(self) -> list:

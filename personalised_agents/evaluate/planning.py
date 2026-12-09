@@ -117,14 +117,19 @@ def plan_run(config: Config, paths: EvalPaths, evalset: Evalset, *, gpt_availabl
     for name, requests in plan.items():
         for request in requests:
             projected[(request.key.split("|", 1)[0], name)] = {"text": ""}
-    done_battles, done_checks = done_keys(read_records(paths.judgments), evalset.sha256, e.judge_model)
-    # A batch an interrupted run left pending is already paid for: collect it,
-    # never re-plan or re-price it.
-    pending_judge = pending_meta(paths.state, "judge") or {}
-    in_flight_battles, in_flight_checks = pending_keys(pending_judge)
-    battles = plan_battles(evalset, projected, ctx.arms, excluded={"finetuned": ctx.excluded},
-                           done=done_battles | in_flight_battles)
-    checks = plan_confab(evalset, projected, ctx.arms, done=done_checks | in_flight_checks)
+    if e.judge_mode == "claude":
+        done_battles, done_checks = done_keys(read_records(paths.judgments), evalset.sha256, e.judge_model)
+        # A batch an interrupted run left pending is already paid for: collect it,
+        # never re-plan or re-price it.
+        pending_judge = pending_meta(paths.state, "judge") or {}
+        in_flight_battles, in_flight_checks = pending_keys(pending_judge)
+        battles = plan_battles(evalset, projected, ctx.arms, excluded={"finetuned": ctx.excluded},
+                               done=done_battles | in_flight_battles)
+        checks = plan_confab(evalset, projected, ctx.arms, done=done_checks | in_flight_checks)
+    else:
+        pending_judge = {}
+        battles = []
+        checks = []
     axes = ctx.style.axes if ctx.style else {}
     done = done_style(read_records(paths.style), evalset.sha256, e.style_model)
     pending_style_meta = pending_meta(paths.state, "style") or {}

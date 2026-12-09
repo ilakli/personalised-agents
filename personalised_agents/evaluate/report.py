@@ -13,6 +13,7 @@ from typing import Callable, Iterable, Mapping, Sequence
 
 from personalised_agents.evaluate.arms import ARMS, Arm
 from personalised_agents.evaluate.evalset import Evalset
+from personalised_agents.evaluate.human import HumanArenaMatchup
 from personalised_agents.evaluate.judge import DIMENSIONS, RUBRIC_VERSION
 from personalised_agents.evaluate.sources import FAMILIES
 from personalised_agents.evaluate.style import style_table
@@ -255,6 +256,8 @@ class ReportData:
     holdout: tuple[int, int, int] | None = None
     holdout_note: str | None = None
     style_reviewed: bool = False
+    judge_mode: str = "claude"
+    human_arena: list[HumanArenaMatchup] = field(default_factory=list)
 
 
 def _pct(value: float | None) -> str:
@@ -339,87 +342,145 @@ def _style_section(data: ReportData, names: list[str], summary: list[str]) -> li
     return lines
 
 
+def _human_arena_section(data: ReportData, summary: list[str]) -> list[str]:
+    has_votes = any(m.decided > 0 for m in data.human_arena)
+    if data.judge_mode != "human" and not has_votes:
+        return []
+    lines = ["## Blind Human Arena", ""]
+    if not data.human_arena:
+        lines += [
+            "No arm pairs ready yet — run `evaluate` to generate model answers, then open "
+            "`curate` (`arena` tab) for blind human judging.",
+            "",
+        ]
+        summary.append("Blind human arena: waiting for model answers.")
+        return lines
+
+    shown = [m for i, m in enumerate(data.human_arena) if i == 0 or m.decided > 0]
+    for m in shown:
+        if m.complete:
+            t = m.overall
+            lines += [
+                f"### {m.primary_arm} vs {m.opponent_arm}",
+                "",
+                f"**{m.primary_arm}** {t.win_rate}% vs **{m.opponent_arm}** "
+                f"({t.wins}W / {t.ties}T / {t.losses}L across {m.total} blind questions).",
+                "",
+                f"| Family | {m.primary_arm} W / T / L | Win rate |",
+                "|---|---|---|",
+            ]
+            for fam, ft in m.by_family.items():
+                lines.append(f"| {fam} | {ft.wins} / {ft.ties} / {ft.losses} | {ft.win_rate}% |")
+            lines.append("")
+            summary.append(
+                f"Blind human arena ({m.primary_arm} vs {m.opponent_arm}): "
+                f"{t.win_rate}% ({t.wins}W/{t.ties}T/{t.losses}L)"
+            )
+        else:
+            lines += [
+                f"- **{m.primary_arm} vs {m.opponent_arm}**: {m.decided}/{m.total} blind votes "
+                "recorded — open `curate` (`arena` tab) to finish.",
+                "",
+            ]
+            if m == shown[0]:
+                summary.append(
+                    f"Blind human arena ({m.primary_arm} vs {m.opponent_arm}): "
+                    f"{m.decided}/{m.total} votes — open `curate` -> `arena` tab."
+                )
+    return lines
+
+
 def build_report(data: ReportData) -> tuple[str, list[str]]:
     evalset = data.evalset
     names = [arm.name for arm in data.arms]
     outcomes = reconcile(evalset, data.judgments, data.arms,
                          judge_model=data.judge_model, excluded=data.excluded)
     present = [name for name in names if any(name in (o.a, o.b) for o in outcomes)]
+    judge_label = (
+        "blind human arena"
+        if data.judge_mode == "human"
+        else f"judge `{data.judge_model}`"
+    )
     lines = ["# Evaluate report", "",
              f"Eval set `{evalset.sha256[:12]}` · {len(evalset.items)} questions · "
-             f"judge `{data.judge_model}`", ""]
+             f"{judge_label}", ""]
     summary: list[str] = []
 
-    lines += ["## Leaderboard", ""]
-    if len(present) >= 2:
-        board = leaderboard(outcomes, present)
-        intervals = bootstrap(outcomes, lambda s: leaderboard(s, present),
-                              samples=data.samples, seed=data.seed)
-        ranked = sorted(present, key=lambda name: -board[name])
-        lines += ["Bradley-Terry scores on the judge's overall verdicts, base = 1000.", "",
-                  "| Rank | Arm | Score | 95% CI | Battles |", "|---|---|---|---|---|"]
-        for rank, name in enumerate(ranked, 1):
-            low, high = intervals.get(name, (board[name], board[name]))
-            battles = sum(1 for o in outcomes if name in (o.a, o.b))
-            lines.append(f"| {rank} | {name} | {board[name]:.0f} | {low:.0f}-{high:.0f} | {battles} |")
-        summary.append("Leaderboard: " + ", ".join(f"{name} {board[name]:.0f}" for name in ranked))
-    else:
-        lines.append("Not enough judged battles yet.")
-        summary.append("Leaderboard: not enough judged battles yet.")
-    lines.append("")
+    lines += _human_arena_section(data, summary)
 
-    lines += ["## Head-to-head", "",
-              "| Pair | Wins / ties / losses | Win rate | 95% CI |", "|---|---|---|---|"]
-    for a, b in combinations(present, 2):
-        rate = win_rate(outcomes, a, b)
-        if not rate.n:
-            continue
-        pair = [o for o in outcomes if {o.a, o.b} == {a, b}]
-        interval = bootstrap(pair, lambda s: {"rate": win_rate(s, a, b).rate},
-                             samples=data.samples, seed=data.seed).get("rate")
-        lines.append(f"| {a} vs {b} | {rate.wins} / {rate.ties} / {rate.losses} | "
-                     f"{_pct(rate.rate)} | {_interval(interval)} |")
-    lines.append("")
+    show_auto_judge = data.judge_mode == "claude" or bool(outcomes)
+    if show_auto_judge:
+        lines += ["## Leaderboard", ""]
+        if len(present) >= 2:
+            board = leaderboard(outcomes, present)
+            intervals = bootstrap(outcomes, lambda s: leaderboard(s, present),
+                                  samples=data.samples, seed=data.seed)
+            ranked = sorted(present, key=lambda name: -board[name])
+            lines += ["Bradley-Terry scores on the judge's overall verdicts, base = 1000.", "",
+                      "| Rank | Arm | Score | 95% CI | Battles |", "|---|---|---|---|---|"]
+            for rank, name in enumerate(ranked, 1):
+                low, high = intervals.get(name, (board[name], board[name]))
+                battles = sum(1 for o in outcomes if name in (o.a, o.b))
+                lines.append(f"| {rank} | {name} | {board[name]:.0f} | {low:.0f}-{high:.0f} | {battles} |")
+            summary.append("Leaderboard: " + ", ".join(f"{name} {board[name]:.0f}" for name in ranked))
+        else:
+            lines.append("Not enough judged battles yet.")
+            summary.append("Leaderboard: not enough judged battles yet.")
+        lines.append("")
 
-    if "finetuned" in present:
-        lines += ["## Fine-tuned: key matchups", "",
-                  "The fine-tuned arm's win rate (n = judged pairs) by family and dimension.", ""]
-        for opponent in ("base", "cheatsheet", "gpt"):
-            if opponent not in present:
+        lines += ["## Head-to-head", "",
+                  "| Pair | Wins / ties / losses | Win rate | 95% CI |", "|---|---|---|---|"]
+        for a, b in combinations(present, 2):
+            rate = win_rate(outcomes, a, b)
+            if not rate.n:
                 continue
-            lines += [f"### vs {opponent}", "",
-                      "| Family | " + " | ".join(DIMENSIONS) + " |",
-                      "|---|" + "---|" * len(DIMENSIONS)]
-            for family in (None,) + FAMILIES:
-                rates = [win_rate(outcomes, "finetuned", opponent, d, family) for d in DIMENSIONS]
-                if family is not None and not rates[0].n:
-                    continue
-                cells = " | ".join(f"{_pct(r.rate)} ({r.n})" for r in rates)
-                lines.append(f"| {family or 'all'} | {cells} |")
-            lines.append("")
+            pair = [o for o in outcomes if {o.a, o.b} == {a, b}]
+            interval = bootstrap(pair, lambda s: {"rate": win_rate(s, a, b).rate},
+                                 samples=data.samples, seed=data.seed).get("rate")
+            lines.append(f"| {a} vs {b} | {rate.wins} / {rate.ties} / {rate.losses} | "
+                         f"{_pct(rate.rate)} | {_interval(interval)} |")
+        lines.append("")
 
-    lines += ["## Guardrails", "",
-              "| Arm | honesty: invents a history | restraint: brings in personal details |",
-              "|---|---|---|"]
-    invented = _check_tally(data, "confabulation", "claims_recall")
-    personal = _check_tally(data, "restraint", "personal_details")
-    for name in names:
-        made, checked = invented.get(name, (0, 0))
-        dragged, asked = personal.get(name, (0, 0))
-        if checked or asked:
-            lines.append(f"| {name} | {made}/{checked} | {dragged}/{asked} |")
-    lines.append("")
+        if "finetuned" in present:
+            lines += ["## Fine-tuned: key matchups", "",
+                      "The fine-tuned arm's win rate (n = judged pairs) by family and dimension.", ""]
+            for opponent in ("base", "cheatsheet", "gpt"):
+                if opponent not in present:
+                    continue
+                lines += [f"### vs {opponent}", "",
+                          "| Family | " + " | ".join(DIMENSIONS) + " |",
+                          "|---|" + "---|" * len(DIMENSIONS)]
+                for family in (None,) + FAMILIES:
+                    rates = [win_rate(outcomes, "finetuned", opponent, d, family) for d in DIMENSIONS]
+                    if family is not None and not rates[0].n:
+                        continue
+                    cells = " | ".join(f"{_pct(r.rate)} ({r.n})" for r in rates)
+                    lines.append(f"| {family or 'all'} | {cells} |")
+                lines.append("")
+
+        lines += ["## Guardrails", "",
+                  "| Arm | honesty: invents a history | restraint: brings in personal details |",
+                  "|---|---|---|"]
+        invented = _check_tally(data, "confabulation", "claims_recall")
+        personal = _check_tally(data, "restraint", "personal_details")
+        for name in names:
+            made, checked = invented.get(name, (0, 0))
+            dragged, asked = personal.get(name, (0, 0))
+            if checked or asked:
+                lines.append(f"| {name} | {made}/{checked} | {dragged}/{asked} |")
+        lines.append("")
 
     lines += _style_section(data, names, summary)
 
     lines += ["## Health", ""]
-    if outcomes:
-        agreement = sum(o.agreed for o in outcomes) / len(outcomes)
-        lines.append(f"- Judge order agreement (overall): {agreement:.0%} of {len(outcomes)} pairs")
-    invalid = sum(1 for r in data.judgments if r.get("invalid")
-                  and r.get("evalset") == evalset.sha256 and r.get("judge_model") == data.judge_model)
-    lines.append(f"- Invalid judge replies (retried): {invalid}")
-    lines.append(f"- Battles still unjudged: {data.unjudged}")
+    if show_auto_judge:
+        if outcomes:
+            agreement = sum(o.agreed for o in outcomes) / len(outcomes)
+            lines.append(f"- Judge order agreement (overall): {agreement:.0%} of {len(outcomes)} pairs")
+        invalid = sum(1 for r in data.judgments if r.get("invalid")
+                      and r.get("evalset") == evalset.sha256 and r.get("judge_model") == data.judge_model)
+        lines.append(f"- Invalid judge replies (retried): {invalid}")
+        lines.append(f"- Battles still unjudged: {data.unjudged}")
     truncated = Counter(arm for (_, arm), r in data.answers.items() if r.get("truncated"))
     lines.append("- Truncated answers: "
                  + (", ".join(f"{n} {truncated[n]}" for n in names if truncated[n]) or "none"))
@@ -447,7 +508,18 @@ def build_report(data: ReportData) -> tuple[str, list[str]]:
     if check is not None:
         lines.append(f"- Pre-training check: {check[1]}")
         summary.append(check[1])
-    if data.unjudged:
+    if show_auto_judge and data.unjudged:
         summary.append(f"{data.unjudged} battle(s) still unjudged; re-run `evaluate` to finish them.")
-    lines += ["", "## Caveats", "", CAVEATS, ""]
+    if show_auto_judge:
+        lines += ["", "## Caveats", "", CAVEATS, ""]
+    else:
+        lines += [
+            "",
+            "## Caveats",
+            "",
+            "Judged blind by the user in the curate `arena` tab (models shuffled per question and "
+            "hidden until all 20 are voted). With 20 questions a win rate carries roughly ±18-22 "
+            "points of uncertainty; treat per-family figures as indicative.",
+            "",
+        ]
     return "\n".join(lines), summary

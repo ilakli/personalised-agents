@@ -7,10 +7,10 @@ adding a file. Each stage's detailed design lives in
 
 ## Purpose
 
-Turn one person's browser history into a LoRA fine-tune of a small open
-model (Qwen3.5-4B), and measure honestly whether it beats the base model,
+Turn one person's browser history into a LoRA fine-tune of an open
+model (Qwen3.8-27B), and measure honestly whether it beats the base model,
 the base model told about the person (the cheat sheet), and a frontier
-model. Anyone can run it on their own history; no personal data ever
+model via blind human A/B evaluation. Anyone can run it on their own history; no personal data ever
 enters the repo. It should also answer the way the person likes: length,
 format, order, tone and caveats, learned from their own picks.
 
@@ -27,9 +27,9 @@ weights.
 | Phase | Steps (commands) | Produces |
 |---|---|---|
 | **1. Curate data** | `extract` → `enrich --filter` → review domains (curate) → `enrich --confirmed` (or `--recluster`) → `enrich --intent` → review intent (curate) → `enrich --intent` (global card) → review the global card | `data/corpus/`: pages, clusters, profile, trails, intent narratives |
-| **2. Prepare evals** | `evaluate --build` → edit `data/eval/draft.yaml` → `evaluate --freeze` → `taste --build` → pick (curate) → `taste --profile` → review the style profile (curate) → `modal token new` → `evaluate --smoke` → `evaluate` (baselines) | a frozen eval set, a reviewed style profile, baseline answers and verdicts, `report.md` with the pre-training check |
+| **2. Prepare evals** | `evaluate --build` → edit `data/eval/draft.yaml` → `evaluate --freeze` → `taste --build` → pick (curate) → `taste --profile` → review the style profile (curate) → `modal token new` → `evaluate --smoke` → `evaluate` (baselines) | a frozen eval set, a reviewed style profile, baseline answers, `report.md` |
 | **3. Train** | `synthesize` → review flagged examples (curate) → `export` → `train` | `data/sft_dataset.jsonl`, `data/models/<run>/adapter/`, `data/models.json` |
-| **4. Compare** | `evaluate --smoke` (with the adapter) → `evaluate` | the fine-tuned arm on the arena leaderboard |
+| **4. Compare** | `evaluate --smoke` (with the adapter) → `evaluate` → blind human A/B votes in `curate` (`arena` tab) | blind human reveal scorecard + `report.md` (with optional `--claude-judge` for automated judging) |
 
 `personalised-agents status` (and the app's `pipeline` tab) shows where a
 run stands and what to do next.

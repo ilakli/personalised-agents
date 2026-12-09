@@ -13,7 +13,7 @@ def test_no_work_costs_nothing():
 
 def test_a_full_benchmark_estimate():
     estimate = estimate_run(vllm_answers=360, gpt_answers=120, battles=1440, confab_checks=80, config=CONFIG)
-    assert estimate.modal_usd == pytest.approx((300 + 360 * 1.5) / 3600 * 0.80)
+    assert estimate.modal_usd == pytest.approx((300 + 360 * 1.5) / 3600 * 2.50)
     assert estimate.gpt_usd == pytest.approx(120 * (200 * 2 + 3000 * 10) / 1e6)
     judge = (1440 * (2500 * 2 + 200 * 10) + 80 * (700 * 2 + 30 * 10)) / 1e6 * 0.5
     assert estimate.judge_usd == pytest.approx(judge)

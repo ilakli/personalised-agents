@@ -64,7 +64,7 @@ synthesize:
 train:
   # Together AI LoRA fine-tune. The adapter is downloaded; evaluate serves it
   # on Modal (Together discontinued serverless LoRA inference).
-  base_model: Qwen/Qwen3.5-4B
+  base_model: Qwen/Qwen3.8-27B
   epochs: 3
   # Write as a decimal: PyYAML reads 1e-4 as a string.
   learning_rate: 0.0001
@@ -78,16 +78,19 @@ train:
   n_evals: 5
   poll_seconds: 30
   # Prices change — check together.ai/pricing. Used only for the estimate.
-  price_per_million_tokens: 0.34
+  price_per_million_tokens: 1.00
   min_charge_usd: 4.00
   models_path: data/models.json
   models_dir: data/models
 
 evaluate:
   # Stage 5a benchmark. Open-weight arms (base, fine-tuned, cheat-sheet) run
-  # on Modal with vLLM; the GPT arm calls OpenAI; Claude judges.
+  # on Modal with vLLM; the GPT arm calls OpenAI; you judge blind pairs in the
+  # curate `arena` tab (`judge_mode: human`). Set `judge_mode: claude` (or pass
+  # `--claude-judge`) to opt into automated Claude judging instead.
   eval_dir: data/eval
   seed: 7
+  judge_mode: human
   # Draft questions per family (you trim them), and the minimum to freeze.
   # Questions drafted per family (spec 2026-10-25): advice and decision are
   # the "knows you" jobs; honesty and restraint are guardrails.
@@ -110,9 +113,9 @@ evaluate:
   # Includes reasoning tokens.
   gpt_max_output_tokens: 25000
   gpt_workers: 8
-  hf_repo: Qwen/Qwen3.5-4B
-  hf_revision: "851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a"
-  modal_gpu: L4
+  hf_repo: Qwen/Qwen3.8-27B
+  hf_revision: "37561816e66b5b9153b1b64c10968c18c1e6f4a0"
+  modal_gpu: A100-80GB
   chunk_size: 50
   # Answer length cap for the Qwen arms. At 1024, 32% of base answers were
   # cut off mid-sentence (GPT has its own cap, gpt_max_output_tokens).
@@ -128,7 +131,7 @@ evaluate:
   claude_price_out_per_m: 10.00
   gpt_price_in_per_m: 2.00
   gpt_price_out_per_m: 10.00
-  modal_gpu_per_hour: 0.80
+  modal_gpu_per_hour: 2.50
   # Style checks (taste stage, Claude-scored axes) run on this model; prices
   # are used only for the estimate.
   style_model: claude-haiku-5-5

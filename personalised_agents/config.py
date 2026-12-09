@@ -77,7 +77,7 @@ class SynthesizeConfig:
 
 @dataclass(frozen=True)
 class TrainConfig:
-    base_model: str = "Qwen/Qwen3.5-4B"
+    base_model: str = "Qwen/Qwen3.8-27B"
     epochs: int = 3
     learning_rate: float = 0.0001
     lora_r: int = 16
@@ -85,7 +85,7 @@ class TrainConfig:
     validation_fraction: float = 0.05
     n_evals: int = 5
     poll_seconds: int = 30
-    price_per_million_tokens: float = 0.34
+    price_per_million_tokens: float = 1.00
     min_charge_usd: float = 4.00
     models_path: str = "data/models.json"
     models_dir: str = "data/models"
@@ -95,6 +95,7 @@ class TrainConfig:
 class EvaluateConfig:
     eval_dir: str = "data/eval"
     seed: int = 7
+    judge_mode: str = "human"
     draft_advice: int = 40
     draft_decision: int = 40
     draft_honesty: int = 20
@@ -108,9 +109,9 @@ class EvaluateConfig:
     gpt_model: str = "gpt-6.1-sol"
     gpt_max_output_tokens: int = 25000
     gpt_workers: int = 8
-    hf_repo: str = "Qwen/Qwen3.5-4B"
-    hf_revision: str = "851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a"
-    modal_gpu: str = "L4"
+    hf_repo: str = "Qwen/Qwen3.8-27B"
+    hf_revision: str = "37561816e66b5b9153b1b64c10968c18c1e6f4a0"
+    modal_gpu: str = "A100-80GB"
     chunk_size: int = 50
     max_tokens: int = 4096
     temperature: float = 0.7
@@ -122,7 +123,7 @@ class EvaluateConfig:
     claude_price_out_per_m: float = 10.00
     gpt_price_in_per_m: float = 2.00
     gpt_price_out_per_m: float = 10.00
-    modal_gpu_per_hour: float = 0.80
+    modal_gpu_per_hour: float = 2.50
     style_model: str = "claude-haiku-5-5"
     style_price_in_per_m: float = 0.10
     style_price_out_per_m: float = 0.50

@@ -29,7 +29,7 @@ second one.
 | `taste/` | `measure` (which side a text is on), `pool` (axes, pairs, files), `prompts`, `narrowing` (when an axis settles), `profile` (draft, review, preferences), `cli` |
 | `export/` | `exporter` (decisions → dataset + preferences), `cli` (`select_from_files`) |
 | `train/` | `dataset` (row checks, split, estimate), `runs` (`models.json`, run identity, `TrainLock`), `flow` (phase machine), `cli` |
-| `evaluate/` | `store`, `sources`, `evalset`, `batches`, `arms`, `style`, `vllm_side`, `modal_app`, `backends`, `runner`, `judge`, `report`, `costs`, `planning`, `cli` |
+| `evaluate/` | `store`, `sources`, `evalset`, `batches`, `arms`, `style`, `vllm_side`, `modal_app`, `backends`, `runner`, `human` (default blind human Arena scoring), `judge` (optional `--claude-judge`), `report`, `costs`, `planning`, `cli` |
 | `pipeline/` | `snapshot` (facts read from `data/`), `steps` (state rules), `actions` (the command allowlist), `status` (phases, Next, JSON/text), `cli` |
 
 **Web app — `web/` (TypeScript)**
@@ -41,9 +41,10 @@ second one.
 | `server/queue.ts`, `server/store.ts` | review queues and decisions |
 | `server/pipeline.ts` | runs `status --json` (command runner injectable) |
 | `server/taste.ts` (`web/server/taste.ts`) | the twin of `taste/narrowing.py`, locked by `tests/fixtures/taste_vectors.json` |
+| `server/arena.ts` (`web/server/arena.ts`) | blind 20-question human A/B queue & reveal scorecard (mirrors `evaluate/human.py`) |
 | `server/keys.ts` | which API keys are set — never their values |
 | `server/index.ts` | entry point (127.0.0.1) |
-| `src/App.tsx` | tabs; `src/<Name>Mode.tsx` one per tab; `src/useReview.ts` review state; `src/api.ts` fetch with the token; `src/keys.ts` keyboard guard; `src/TasteMode.tsx` and `src/StyleMode.tsx` are the taste and style tabs |
+| `src/App.tsx` | tabs; `src/<Name>Mode.tsx` one per tab; `src/useReview.ts` review state; `src/api.ts` fetch with the token; `src/keys.ts` keyboard guard; `src/TasteMode.tsx`, `src/StyleMode.tsx`, and `src/ArenaMode.tsx` are the taste, style, and blind arena tabs |
 
 **Browser extension — `extension/` (Manifest V3, zero-build JS)**
 
