@@ -16,6 +16,7 @@ from personalised_agents.extract import cli as extract_cli
 from personalised_agents.importers import cli as importers_cli
 from personalised_agents.mcp import cli as mcp_cli
 from personalised_agents.pipeline import cli as pipeline_cli
+from personalised_agents.serve import cli as serve_cli
 from personalised_agents.synthesize import cli as synthesize_cli
 from personalised_agents.taste import cli as taste_cli
 from personalised_agents.train import cli as train_cli
@@ -40,6 +41,7 @@ def build_parser() -> argparse.ArgumentParser:
     taste_cli.add_parser(subparsers)
     pipeline_cli.add_parser(subparsers)
     mcp_cli.add_parser(subparsers)
+    serve_cli.add_parser(subparsers)
     return parser
 
 

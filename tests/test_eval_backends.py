@@ -71,7 +71,7 @@ def test_sampling_kwargs_and_result_record():
 def test_modal_app_compiles_and_only_backends_import_it():
     py_compile.compile(str(PACKAGE / "evaluate" / "modal_app.py"), doraise=True)
     for path in PACKAGE.rglob("*.py"):
-        if path.name in ("modal_app.py", "backends.py"):
+        if path.name in ("modal_app.py", "backends.py", "modal_serve.py", "modal_backend.py"):
             continue
         text = path.read_text(encoding="utf-8")
         assert not re.search(r"(import|from)\s+[\w.]*modal_app\b", text), path

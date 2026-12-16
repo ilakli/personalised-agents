@@ -22,7 +22,8 @@ second one.
 | `extract/` | browser databases → records → sessions → `data/history.jsonl` (chromium, firefox, safari, takeout, discovery, dbcopy, timestamps, sessions, records, pipeline, cli) |
 | `capture/` | local-only 127.0.0.1 receiver, IndexedDB-backed extension ingest, `data/captures/` store, optional macOS LaunchAgent (`store`, `server`, `launchd`, `cli`) |
 | `importers/` | built-in data connectors → `data/captures/`: `folder` (`.md`/`.txt`/`.docx`/`.html`/optional `.pdf`), `ai_chats` (ChatGPT & Claude exports), `goodreads` (CSV), `github` (official REST API via `GITHUB_TOKEN`/`gh`), `registry` (shared connector catalog), `cli` |
-| `mcp/` | zero-dependency local-only stdio MCP server (`server`, `cli`) exposing `pa_status`, `pa_capture_status`, `pa_corpus_summary`, `pa_list_connectors`, and `pa_ingest_documents` |
+| `mcp/` | zero-dependency local-only stdio MCP server (`server`, `memory`, `cli`) exposing `pa_status`, `pa_capture_status`, `pa_corpus_summary`, `pa_list_connectors`, `pa_ingest_documents`, `pa_search_memory`, and `pa_read_memory` |
+| `serve/` | private scale-to-zero Modal OpenAI-compatible vLLM endpoint for your trained LoRA (`modal_serve`, `modal_backend`, `config_gen`, `cli`) with client snippets for Goose, Jan, and OpenClaw |
 | `enrich/` | privacy filter (`filtering`), domain gate (`gate`), `search` (search-query parsing), `content` (read one page: structured data, text, the check against the browser's title), `fetch` (prefers `data/captures/` before HTTP), `browser_fetch` (optional Playwright fallback), `summarise`, `scoring`, `clusters`, `profile`, `trends`, `trails`; the intent layer (`intent`, `intent_prompts`, `intent_validate`, `intent_run`); `cli` |
 | `curate/` | `store.py`: review decisions (append-only, effective = last per item); `cli.py` launches the web app |
 | `synthesize/` | `inputs` (corpus bundle, held-out split), `prompts`, `candidates`, `validate`, `generic`, `cli` |
