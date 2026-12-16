@@ -31,6 +31,7 @@ from personalised_agents.enrich.clusters import load_clusters
 from personalised_agents.enrich.fetch import load_pages
 from personalised_agents.enrich.filtering import is_blocked_url
 from personalised_agents.importers.registry import CONNECTORS
+from personalised_agents.mcp.memory import read_memory, search_memory
 from personalised_agents.pipeline.status import build_status
 
 PROTOCOL_VERSION = "2024-11-05"
@@ -105,6 +106,37 @@ TOOLS: tuple[dict[str, Any], ...] = (
         "inputSchema": {
             "type": "object",
             "properties": {},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "pa_search_memory",
+        "description": (
+            "Search the user's local captures (browsing extension, Goodreads, notes, AI chats) "
+            "and curated corpus pages for exact facts, URLs, titles, and excerpts. Use this "
+            "whenever a question asks about something the user previously read, visited, or saved."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Search query keywords or phrase."},
+                "domain": {"type": "string", "description": "Optional domain substring filter (e.g. 'goodreads.com')."},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 20, "description": "Max hits to return (default 5)."},
+            },
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "pa_read_memory",
+        "description": "Read up to max_chars of a specific local capture or corpus page returned by pa_search_memory (by page_id or URL).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "ref": {"type": "string", "description": "The page_id or exact URL from pa_search_memory."},
+                "max_chars": {"type": "integer", "minimum": 200, "maximum": 20000, "description": "Max text characters to return (default 4000)."},
+            },
+            "required": ["ref"],
             "additionalProperties": False,
         },
     },
@@ -230,6 +262,42 @@ class MCPHandler:
                 },
                 "clusters": cluster_rows,
             })
+
+        if name == "pa_search_memory":
+            query = arguments.get("query")
+            if not isinstance(query, str) or not query.strip():
+                return self._tool_result({"error": "'query' must be a non-empty string"}, is_error=True)
+            domain = arguments.get("domain")
+            limit = arguments.get("limit", 5)
+            if not isinstance(limit, int):
+                limit = 5
+            hits = search_memory(
+                query,
+                captures_dir,
+                config.enrich.corpus_dir,
+                domain=domain if isinstance(domain, str) else None,
+                limit=limit,
+                blocklist_extra=config.enrich.blocklist_extra,
+            )
+            return self._tool_result({"query": query, "count": len(hits), "hits": hits})
+
+        if name == "pa_read_memory":
+            ref = arguments.get("ref")
+            if not isinstance(ref, str) or not ref.strip():
+                return self._tool_result({"error": "'ref' must be a non-empty string"}, is_error=True)
+            max_chars = arguments.get("max_chars", 4000)
+            if not isinstance(max_chars, int):
+                max_chars = 4000
+            doc = read_memory(
+                ref,
+                captures_dir,
+                config.enrich.corpus_dir,
+                max_chars=max_chars,
+                blocklist_extra=config.enrich.blocklist_extra,
+            )
+            if doc is None:
+                return self._tool_result({"error": f"No local memory found for {ref!r}"}, is_error=True)
+            return self._tool_result(doc)
 
         return self._tool_result({"error": f"Unknown tool: {name}"}, is_error=True)
 

@@ -44,6 +44,8 @@ def test_mcp_initialize_list_and_ingest_enforces_privacy_blocklist(tmp_path):
         "pa_list_connectors",
         "pa_ingest_documents",
         "pa_corpus_summary",
+        "pa_search_memory",
+        "pa_read_memory",
     }
 
     status_data, is_err = _call(handler, "pa_status")
@@ -129,3 +131,53 @@ def test_mcp_corpus_summary_and_stdio_loop(tmp_path):
     assert summary["depths"] == {"text": 1, "metadata": 0, "title": 1}
     assert summary["clusters"][0]["readable_pct"] == 50.0
     assert lines[1]["result"] == {}
+
+
+def test_mcp_search_and_read_memory_across_captures_and_corpus(tmp_path):
+    corpus_dir = tmp_path / "corpus"
+    captures_dir = tmp_path / "captures"
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"enrich:\n  corpus_dir: {corpus_dir}\n", encoding="utf-8")
+
+    p1 = PageRecord(
+        url="https://docs.example.com/sourdough", title="Sourdough Bread Guide", domain="docs.example.com",
+        text="High hydration sourdough starter fermentation tips and Dutch oven baking temperatures.",
+        status="ok", fetched_at=NOW.isoformat(),
+        visit_count=4, total_dwell_seconds=300, score=1200, summary="Guide to baking sourdough bread.", fetch_version=1,
+    )
+    write_page(p1, corpus_dir / "pages")
+
+    handler = MCPHandler(config_path=cfg, captures_dir=captures_dir)
+    _call(handler, "pa_ingest_documents", {
+        "documents": [
+            {
+                "url": "https://books.example.com/thinking-in-systems",
+                "title": "Thinking in Systems by Donella Meadows",
+                "text": "Feedback loops, stocks and flows, and leverage points for complex systems design.",
+                "source": "goodreads",
+            },
+        ]
+    })
+
+    hits_data, is_err = _call(handler, "pa_search_memory", {"query": "leverage points systems"})
+    assert not is_err
+    assert hits_data["count"] == 1
+    hit = hits_data["hits"][0]
+    assert hit["domain"] == "books.example.com"
+    assert "leverage points" in hit["snippet"].lower()
+
+    # Domain filter narrows results cleanly
+    filtered, is_err = _call(handler, "pa_search_memory", {"query": "sourdough", "domain": "books.example.com"})
+    assert not is_err and filtered["count"] == 0
+
+    found_corpus, is_err = _call(handler, "pa_search_memory", {"query": "sourdough", "domain": "docs.example.com"})
+    assert not is_err and found_corpus["count"] == 1
+
+    # Read full text by page_id
+    full, is_err = _call(handler, "pa_read_memory", {"ref": hit["page_id"]})
+    assert not is_err
+    assert full["title"] == "Thinking in Systems by Donella Meadows"
+    assert "Feedback loops" in full["text"]
+
+    missing, is_err = _call(handler, "pa_read_memory", {"ref": "nonexistent-id"})
+    assert is_err and "No local memory found" in missing["error"]
