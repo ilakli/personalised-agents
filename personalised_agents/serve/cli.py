@@ -14,7 +14,11 @@ from typing import Callable
 from personalised_agents.config import Config, load_config
 from personalised_agents.evaluate.arms import current_adapter
 from personalised_agents.evaluate.backends import MODAL_SETUP_HINT, modal_configured
-from personalised_agents.serve.modal_backend import delete_from_modal_volume, upload_to_modal_volume
+from personalised_agents.serve.modal_backend import (
+    delete_from_modal_volume,
+    lookup_modal_endpoint_url,
+    upload_to_modal_volume,
+)
 from personalised_agents.serve.config_gen import (
     DEFAULT_MODEL_NAME,
     DEFAULT_SERVE_STATE,
@@ -73,6 +77,10 @@ def make_deleter() -> Callable[[], None]:
     return delete_from_modal_volume
 
 
+def make_url_lookup() -> Callable[[str], str | None]:
+    return lookup_modal_endpoint_url
+
+
 def make_cmd_runner() -> Callable[..., subprocess.CompletedProcess[str]]:
     return _run_modal_cmd
 
@@ -124,14 +132,14 @@ def _deploy(args: argparse.Namespace, config: Config) -> int:
     print(f"Deploying Modal app `{DEPLOY_APP_NAME}` ...")
     deploy_res = runner(
         [sys.executable, "-m", "modal", "deploy", str(modal_file)],
-        env={"PA_MODAL_GPU": e.modal_gpu},
+        env={"PA_MODAL_GPU": e.modal_gpu, "COLUMNS": "240"},
     )
     combined = (deploy_res.stdout or "") + "\n" + (deploy_res.stderr or "")
     if deploy_res.returncode != 0:
         print(f"Modal deploy failed:\n{combined.strip()}", file=sys.stderr)
         return 1
 
-    url = extract_modal_endpoint_url(combined)
+    url = make_url_lookup()(DEPLOY_APP_NAME) or extract_modal_endpoint_url(combined)
     state = {
         **manifest,
         "app_name": DEPLOY_APP_NAME,

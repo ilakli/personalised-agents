@@ -90,6 +90,7 @@ def test_serve_cli_deploy_status_and_teardown(tmp_path, monkeypatch, capsys):
 
     monkeypatch.setattr(serve_cli, "make_uploader", lambda: lambda m, p: uploaded.append((m, p)))
     monkeypatch.setattr(serve_cli, "make_deleter", lambda: lambda: deleted.append(True))
+    monkeypatch.setattr(serve_cli, "make_url_lookup", lambda: lambda _app: None)
 
     def fake_runner(cmd, *, env=None):
         cmds.append((cmd, env))

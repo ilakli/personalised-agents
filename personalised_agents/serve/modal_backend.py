@@ -31,3 +31,13 @@ def delete_from_modal_volume() -> None:
             vol.remove_file(remote, recursive=True)
         except Exception:  # noqa: BLE001
             pass
+
+
+def lookup_modal_endpoint_url(app_name: str, function_name: str = "openai_server") -> str | None:
+    import modal
+
+    try:
+        url = modal.Function.from_name(app_name, function_name).get_web_url()
+        return url.rstrip("/") if url else None
+    except Exception:  # noqa: BLE001
+        return None
