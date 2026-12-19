@@ -31,6 +31,8 @@ SECRET_QUERY_PARAMS: tuple[str, ...] = (
     "password", "auth", "code", "secret", "signature", "sig",
 )
 
+LOCAL_HOSTS: frozenset[str] = frozenset({"localhost", "127.0.0.1", "0.0.0.0", "::1"})
+
 
 def domain_of(url: str) -> str:
     try:
@@ -50,7 +52,7 @@ def is_blocked_url(url: str, extra_keywords: tuple[str, ...] = ()) -> bool:
     if parts.scheme not in ("http", "https"):
         return True
     host = (parts.hostname or "").lower()
-    if not host:
+    if not host or host in LOCAL_HOSTS or host.endswith(".localhost"):
         return True
     path = parts.path.lower()
     extra_keywords_lower = tuple(k.lower() for k in extra_keywords)

@@ -71,7 +71,7 @@ def test_sampling_kwargs_and_result_record():
 def test_modal_app_compiles_and_only_backends_import_it():
     py_compile.compile(str(PACKAGE / "evaluate" / "modal_app.py"), doraise=True)
     for path in PACKAGE.rglob("*.py"):
-        if path.name in ("modal_app.py", "backends.py"):
+        if path.name in ("modal_app.py", "backends.py", "modal_serve.py", "modal_backend.py"):
             continue
         text = path.read_text(encoding="utf-8")
         assert not re.search(r"(import|from)\s+[\w.]*modal_app\b", text), path
@@ -353,7 +353,7 @@ def test_modal_generator_uploads_the_adapter_and_deletes_it_on_exit(fake_modal, 
         assert NAME in fake_modal.volume.files
         assert generator.generate([FINETUNED]) == [GenResult("i|finetuned", "t", False)]
     assert fake_modal.calls.remote == ["run-1-abcdef012345"]
-    assert fake_modal.calls.with_options == ["L4"]
+    assert fake_modal.calls.with_options == ["A100-80GB"]
     assert fake_modal.volume.removed == [NAME]
     assert leftover_adapter(tmp_path / "state.json") is None
     assert fake_modal.calls.app_closed == 1

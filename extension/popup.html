@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Personalised Agents Capture</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header>
+    <h1>PA Capture</h1>
+    <span id="status-pill" class="pill offline">Checking…</span>
+  </header>
+
+  <section class="card">
+    <div class="row">
+      <span class="label">Queued locally</span>
+      <strong id="queued-count">0</strong>
+    </div>
+    <div class="row">
+      <span class="label">Saved on laptop</span>
+      <strong id="saved-count">—</strong>
+    </div>
+    <div class="actions">
+      <button id="capture-now" class="primary">Capture page now</button>
+      <button id="toggle-pause">Pause</button>
+    </div>
+    <div class="actions">
+      <button id="exclude-domain">Exclude this site</button>
+      <button id="flush-now">Flush queue</button>
+    </div>
+    <div class="actions">
+      <button id="export-jsonl">Export .jsonl</button>
+    </div>
+    <p id="feedback" class="feedback"></p>
+  </section>
+
+  <details id="settings-box">
+    <summary>Receiver &amp; privacy settings</summary>
+    <label>
+      Local receiver URL
+      <input id="server-url" type="text" placeholder="http://127.0.0.1:18423" />
+    </label>
+    <label>
+      Token (from <code>personalised-agents capture --token</code>)
+      <input id="token" type="password" placeholder="paste token here" />
+    </label>
+    <label>
+      Dwell seconds before auto-capture
+      <input id="dwell-seconds" type="number" min="3" max="300" />
+    </label>
+    <label>
+      Excluded domains (one per line)
+      <textarea id="excluded-domains" rows="3" placeholder="example.com"></textarea>
+    </label>
+    <button id="save-settings" class="primary full">Save settings</button>
+  </details>
+
+  <script src="blocklist.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

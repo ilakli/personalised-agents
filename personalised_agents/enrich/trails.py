@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Sequence
 
+from personalised_agents.enrich.search import parse_search_query
 from personalised_agents.extract.records import HistoryRecord
 
 
@@ -43,13 +44,21 @@ def build_trails(records: Sequence[HistoryRecord]) -> list[Trail]:
                 started_at=visits[0][0].isoformat(),
                 ended_at=visits[-1][0].isoformat(),
                 pages=tuple(
-                    {"url": url, "title": title, "visited_at": visited_at.isoformat()}
+                    _trail_entry(url, title, visited_at)
                     for visited_at, url, title in visits
                 ),
             )
         )
     trails.sort(key=lambda t: t.started_at)
     return trails
+
+
+def _trail_entry(url: str, title: str, visited_at) -> dict:
+    entry = {"url": url, "title": title, "visited_at": visited_at.isoformat()}
+    query = parse_search_query(url)
+    if query:
+        entry["query"] = query
+    return entry
 
 
 def write_trails(trails: Sequence[Trail], path: str | Path) -> int:

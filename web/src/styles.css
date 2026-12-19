@@ -37,4 +37,11 @@ kbd { border: 1px solid #bbb; border-radius: 3px; padding: 0 4px; background: #f
 .answer p { white-space: pre-wrap; margin: 0 0 0.5rem; }
 .answer h4, .answer h5, .answer h6 { margin: 0 0 0.4rem; }
 .answer ul, .answer ol { margin: 0 0 0.5rem; padding-left: 1.4rem; }
+.arena-actions { display: flex; gap: 0.6rem; margin-top: 0.8rem; flex-wrap: wrap; }
+.arena-actions button { padding: 0.45rem 0.9rem; border: 1px solid #bbb; background: #fff; cursor: pointer; font: inherit; }
+.arena-actions button:hover { background: #1a1a1a; color: #fff; }
+.arena-table { width: 100%; border-collapse: collapse; margin-top: 0.9rem; font-size: 0.85rem; }
+.arena-table th, .arena-table td { text-align: left; padding: 0.4rem 0.5rem; border-bottom: 1px solid #e5e5e5; vertical-align: top; }
+.arena-details { margin-top: 1rem; }
+.arena-details summary { cursor: pointer; font-weight: 600; }
 @media (max-width: 700px) { .pair { grid-template-columns: 1fr; } }

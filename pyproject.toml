@@ -18,6 +18,11 @@ dependencies = [
     "zstandard>=0.25",
 ]
 
+[project.optional-dependencies]
+browser = [
+    "playwright>=1.49.0",
+]
+
 [project.scripts]
 personalised-agents = "personalised_agents.cli:main"
 

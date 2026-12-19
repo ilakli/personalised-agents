@@ -25,6 +25,13 @@ class ExtractConfig:
 
 
 @dataclass(frozen=True)
+class CaptureConfig:
+    port: int = 18423
+    captures_dir: str = "data/captures"
+    token_path: str = "data/capture_token"
+
+
+@dataclass(frozen=True)
 class EnrichConfig:
     top_pages: int = 1500
     fetch_delay_seconds: float = 0.2
@@ -37,6 +44,9 @@ class EnrichConfig:
     intent_model: str = "claude-sonnet-5"
     batch_poll_seconds: int = 30
     blocklist_extra: tuple[str, ...] = ()
+    trails_only_domains: tuple[str, ...] = ()
+    captures_dir: str = "data/captures"
+    browser_profile_dir: str = "data/browser_profile"
     decisions_path: str = "data/decisions.jsonl"
     review_dir: str = "data/review"
     corpus_dir: str = "data/corpus"
@@ -67,7 +77,7 @@ class SynthesizeConfig:
 
 @dataclass(frozen=True)
 class TrainConfig:
-    base_model: str = "Qwen/Qwen3.5-4B"
+    base_model: str = "Qwen/Qwen3.8-27B"
     epochs: int = 3
     learning_rate: float = 0.0001
     lora_r: int = 16
@@ -75,7 +85,7 @@ class TrainConfig:
     validation_fraction: float = 0.05
     n_evals: int = 5
     poll_seconds: int = 30
-    price_per_million_tokens: float = 0.34
+    price_per_million_tokens: float = 1.00
     min_charge_usd: float = 4.00
     models_path: str = "data/models.json"
     models_dir: str = "data/models"
@@ -85,6 +95,7 @@ class TrainConfig:
 class EvaluateConfig:
     eval_dir: str = "data/eval"
     seed: int = 7
+    judge_mode: str = "human"
     draft_advice: int = 40
     draft_decision: int = 40
     draft_honesty: int = 20
@@ -98,9 +109,9 @@ class EvaluateConfig:
     gpt_model: str = "gpt-6.1-sol"
     gpt_max_output_tokens: int = 25000
     gpt_workers: int = 8
-    hf_repo: str = "Qwen/Qwen3.5-4B"
-    hf_revision: str = "851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a"
-    modal_gpu: str = "L4"
+    hf_repo: str = "Qwen/Qwen3.8-27B"
+    hf_revision: str = "37561816e66b5b9153b1b64c10968c18c1e6f4a0"
+    modal_gpu: str = "A100-80GB"
     chunk_size: int = 50
     max_tokens: int = 4096
     temperature: float = 0.7
@@ -112,7 +123,7 @@ class EvaluateConfig:
     claude_price_out_per_m: float = 10.00
     gpt_price_in_per_m: float = 2.00
     gpt_price_out_per_m: float = 10.00
-    modal_gpu_per_hour: float = 0.80
+    modal_gpu_per_hour: float = 2.50
     style_model: str = "claude-haiku-5-5"
     style_price_in_per_m: float = 0.10
     style_price_out_per_m: float = 0.50
@@ -138,6 +149,7 @@ class TasteConfig:
 @dataclass(frozen=True)
 class Config:
     extract: ExtractConfig = field(default_factory=ExtractConfig)
+    capture: CaptureConfig = field(default_factory=CaptureConfig)
     enrich: EnrichConfig = field(default_factory=EnrichConfig)
     synthesize: SynthesizeConfig = field(default_factory=SynthesizeConfig)
     train: TrainConfig = field(default_factory=TrainConfig)
@@ -159,8 +171,12 @@ def _build_extract(section: dict[str, Any]) -> ExtractConfig:
     return _build_section(ExtractConfig, section, ("browsers",))
 
 
+def _build_capture(section: dict[str, Any]) -> CaptureConfig:
+    return _build_section(CaptureConfig, section)
+
+
 def _build_enrich(section: dict[str, Any]) -> EnrichConfig:
-    return _build_section(EnrichConfig, section, ("blocklist_extra",))
+    return _build_section(EnrichConfig, section, ("blocklist_extra", "trails_only_domains"))
 
 
 def _build_synthesize(section: dict[str, Any]) -> SynthesizeConfig:
@@ -186,6 +202,7 @@ def load_config(path: str | Path = "config.yaml") -> Config:
         raw = yaml.safe_load(path.read_text()) or {}
     return Config(
         extract=_build_extract(raw.get("extract") or {}),
+        capture=_build_capture(raw.get("capture") or {}),
         enrich=_build_enrich(raw.get("enrich") or {}),
         synthesize=_build_synthesize(raw.get("synthesize") or {}),
         train=_build_train(raw.get("train") or {}),

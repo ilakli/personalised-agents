@@ -24,7 +24,7 @@ def cluster_pages(cid, n=10):
                  f"Notes on word{cid}y{i} and term{cid}z{i}.") for i in range(n)]
 
 
-def write_config(env, corpus, decisions, holdout="0.5"):
+def write_config(env, corpus, decisions, holdout="0.5", judge_mode="claude"):
     env.config.write_text(
         "enrich:\n"
         f"  corpus_dir: {quoted(corpus)}\n"
@@ -38,6 +38,7 @@ def write_config(env, corpus, decisions, holdout="0.5"):
         f"  models_dir: {quoted(env.tmp / 'models')}\n"
         "evaluate:\n"
         f"  eval_dir: {quoted(env.eval)}\n"
+        f"  judge_mode: {judge_mode}\n"
         "  draft_advice: 2\n"
         "  draft_decision: 2\n"
         "  draft_honesty: 2\n"
@@ -550,4 +551,30 @@ def test_a_damaged_pool_costs_only_the_profile_check_line(env, capsys):
     assert evaluate(env, "--yes") == 0
     report = (env.eval / "report.md").read_text(encoding="utf-8")
     assert f"Profile check: {pool} is unreadable." in report
+
+
+def test_human_judge_mode_skips_claude_judging_and_reports_arena(env, capsys):
+    write_config(env, env.corpus, env.decisions, judge_mode="human")
+    build_and_freeze(env)
+    env.batch.submitted.clear()
+    assert evaluate(env, "--yes") == 0
+    # Zero Anthropic batches submitted during evaluate when judge_mode is human (no style reviewed).
+    assert env.batch.submitted == []
+    assert not (env.eval / "judgments.jsonl").exists()
+    report = (env.eval / "report.md").read_text(encoding="utf-8")
+    assert "## Blind Human Arena" in report
+    assert "blind human arena" in report
+    assert "## Leaderboard" not in report
+    out = capsys.readouterr().out
+    assert "Blind human arena" in out
+
+
+def test_claude_judge_flag_opts_into_automated_judging(env):
+    write_config(env, env.corpus, env.decisions, judge_mode="human")
+    build_and_freeze(env)
+    env.batch.submitted.clear()
+    assert evaluate(env, "--yes", "--claude-judge") == 0
+    assert len(env.batch.submitted) == 1
+    assert (env.eval / "judgments.jsonl").exists()
+    report = (env.eval / "report.md").read_text(encoding="utf-8")
     assert "## Leaderboard" in report

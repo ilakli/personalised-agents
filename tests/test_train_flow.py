@@ -69,7 +69,7 @@ def test_start_run_uploads_and_launches(tmp_path):
     assert client.job_kwargs == {
         "training_file": "file-1",
         "validation_file": "file-2",
-        "model": "Qwen/Qwen3.5-4B",
+        "model": "Qwen/Qwen3.8-27B",
         "n_epochs": 3,
         "learning_rate": 0.0001,
         "lora_r": 16,

@@ -55,6 +55,7 @@ class Engine:
             enable_lora=True,
             max_lora_rank=self.max_lora_rank,
             max_model_len=MAX_MODEL_LEN,
+            enforce_eager=True,
         )
         self.loras: dict[str, tuple[int, str]] = {}
 

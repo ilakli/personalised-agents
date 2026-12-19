@@ -8,12 +8,12 @@ REPO = Path(__file__).resolve().parents[1]
 
 def test_train_defaults(tmp_path):
     t = load_config(tmp_path / "nope.yaml").train
-    assert t.base_model == "Qwen/Qwen3.5-4B"
+    assert t.base_model == "Qwen/Qwen3.8-27B"
     assert (t.epochs, t.lora_r, t.lora_alpha, t.n_evals) == (3, 16, 32, 5)
     assert t.learning_rate == 0.0001
     assert t.validation_fraction == 0.05
     assert t.poll_seconds == 30
-    assert (t.price_per_million_tokens, t.min_charge_usd) == (0.34, 4.00)
+    assert (t.price_per_million_tokens, t.min_charge_usd) == (1.00, 4.00)
     assert t.models_path == "data/models.json"
     assert t.models_dir == "data/models"
 

@@ -9,18 +9,18 @@ REPO = Path(__file__).resolve().parents[1]
 def test_evaluate_defaults(tmp_path):
     e = load_config(tmp_path / "nope.yaml").evaluate
     assert e.eval_dir == "data/eval"
-    assert (e.seed, e.min_per_family) == (7, 10)
+    assert (e.seed, e.min_per_family, e.judge_mode) == (7, 10, "human")
     assert e.family_counts == {"advice": 40, "decision": 40, "honesty": 20, "restraint": 20}
     assert (e.unseen_max_similarity, e.contamination_threshold) == (0.35, 0.8)
     assert (e.generator_model, e.judge_model) == ("claude-sonnet-5", "claude-sonnet-5")
     assert (e.gpt_model, e.gpt_max_output_tokens, e.gpt_workers) == ("gpt-6.1-sol", 25000, 8)
-    assert e.hf_repo == "Qwen/Qwen3.5-4B"
-    assert e.hf_revision == "851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a"
-    assert (e.modal_gpu, e.chunk_size, e.max_tokens) == ("L4", 50, 4096)
+    assert e.hf_repo == "Qwen/Qwen3.8-27B"
+    assert e.hf_revision == "37561816e66b5b9153b1b64c10968c18c1e6f4a0"
+    assert (e.modal_gpu, e.chunk_size, e.max_tokens) == ("A100-80GB", 50, 4096)
     assert (e.temperature, e.top_p, e.top_k, e.min_p, e.presence_penalty) == (0.7, 0.8, 20, 0.0, 1.5)
     assert (e.claude_price_in_per_m, e.claude_price_out_per_m) == (2.0, 10.0)
     assert (e.gpt_price_in_per_m, e.gpt_price_out_per_m) == (2.0, 10.0)
-    assert e.modal_gpu_per_hour == 0.80
+    assert e.modal_gpu_per_hour == 2.50
 
 
 def test_evaluate_overrides_and_ignores_unknown_keys(tmp_path):

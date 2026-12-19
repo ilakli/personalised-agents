@@ -16,8 +16,10 @@ from pathlib import Path
 from typing import Any, Callable, Collection, Sequence
 from urllib.parse import urljoin
 
+from personalised_agents.capture.store import CapturedPage, clean_url, load_captures
 from personalised_agents.enrich.content import check_page, parse_page, titles_agree
 from personalised_agents.enrich.scoring import UrlScore
+from personalised_agents.enrich.search import is_search_url
 
 # Pages read with an older version are read again. 0 is every record written
 # before pages were read this way.
@@ -121,6 +123,38 @@ def read_page(
     )
 
 
+def capture_to_page(
+    item: UrlScore, capture: CapturedPage, *, now: datetime, previous: PageRecord | None = None
+) -> PageRecord:
+    """Build a PageRecord directly from a local capture (extension or export),
+    preserving an existing summary when the captured text has not changed."""
+    if (
+        previous
+        and previous.status == "ok"
+        and previous.summary
+        and previous.text == capture.text
+        and previous.metadata == capture.metadata
+    ):
+        return refreshed(previous, item)
+    return PageRecord(
+        url=item.url,
+        title=item.title or capture.title,
+        domain=item.domain,
+        text=capture.text,
+        status="ok",
+        fetched_at=capture.captured_at or now.isoformat(),
+        visit_count=item.visit_count,
+        total_dwell_seconds=item.total_dwell_seconds,
+        score=item.score,
+        summary=None,
+        kind=capture.kind,
+        metadata=dict(capture.metadata),
+        canonical_url=capture.canonical_url,
+        note=f"captured: {capture.source}",
+        fetch_version=FETCH_VERSION,
+    )
+
+
 def fetch_pages(
     scores: Sequence[UrlScore],
     fetch_fn: Callable[[str], Download],
@@ -130,21 +164,52 @@ def fetch_pages(
     pages_dir: str | Path,
     log_path: str | Path,
     now_fn: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+    captures_dir: str | Path | None = None,
+    trails_only_domains: Collection[str] = (),
+    skip_search_urls: bool = True,
 ) -> list[PageRecord]:
-    """Read the top pages into pages_dir. A page already read this way is kept
-    with its summary; new URLs, title-only pages and older records are read
-    again, and an older record whose download now fails keeps what it had. Each page is written as soon as it is read, so an interrupted run
-    resumes; pages that turn out to be one item are merged at the end."""
+    """Read the top pages into pages_dir. Local captures (from the Chrome
+    extension or official exports) win over HTTP fetches. Search result URLs
+    and configured trails-only dashboard domains are skipped during fetching
+    (unless locally captured) so they do not consume top_pages slots."""
     pages_dir = Path(pages_dir)
     log_path = Path(log_path)
     log_path.parent.mkdir(parents=True, exist_ok=True)
     stored = {page.url: page for page in load_pages(pages_dir)} if pages_dir.exists() else {}
+    captures = load_captures(captures_dir) if captures_dir else {}
+    trails_only = {d.lower() for d in trails_only_domains}
+
+    def find_capture(url: str) -> CapturedPage | None:
+        if not captures:
+            return None
+        cap = captures.get(url)
+        if cap is not None:
+            return cap
+        stripped = clean_url(url)
+        return captures.get(stripped) if stripped else None
+
+    captured_items: list[UrlScore] = []
+    uncaptured_items: list[UrlScore] = []
+    for item in scores:
+        if skip_search_urls and is_search_url(item.url):
+            continue
+        has_cap = find_capture(item.url) is not None
+        if item.domain.lower() in trails_only and not has_cap:
+            continue
+        (captured_items if has_cap else uncaptured_items).append(item)
+
+    # Explicitly captured/imported pages from kept domains always make the cut
+    # before filling remaining slots with top-scored uncaptured web URLs.
+    selected = (captured_items + uncaptured_items)[:max_pages]
 
     pages: list[PageRecord] = []
     downloads = 0
-    for item in scores[:max_pages]:
+    for item in selected:
         previous = stored.get(item.url)
-        if previous and previous.status == "ok" and previous.fetch_version == FETCH_VERSION:
+        cap = find_capture(item.url)
+        if cap is not None:
+            page = capture_to_page(item, cap, now=now_fn(), previous=previous)
+        elif previous and previous.status == "ok" and previous.fetch_version == FETCH_VERSION:
             page = refreshed(previous, item)
         else:
             if downloads and delay_seconds:
@@ -206,7 +271,10 @@ def coverage(pages: Sequence[PageRecord]) -> str:
     kinds = Counter(p.kind for p in pages if p.kind != "page")
     if kinds:
         lines.append("Kinds: " + _tally(kinds))
-    walled = sum(1 for p in pages if p.status == "ok" and p.note)
+    captured = sum(1 for p in pages if p.status == "ok" and (p.note or "").startswith("captured:"))
+    if captured:
+        lines.append(f"From local captures/imports: {captured:,}")
+    walled = sum(1 for p in pages if p.status == "ok" and (p.note or "").startswith("walled:"))
     if walled:
         lines.append(f"Walled, read from metadata alone: {walled:,}")
     thin = [p for p in pages if p.depth == "title"]

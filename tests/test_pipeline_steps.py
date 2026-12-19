@@ -219,7 +219,7 @@ def test_modal_and_smoke_steps(tmp_path):
 
 
 def test_baselines_steps(tmp_path):
-    config = make_config(tmp_path)
+    config = replace(make_config(tmp_path), evaluate=replace(make_config(tmp_path).evaluate, judge_mode="claude"))
     assert baselines_step(snap(config, tmp_path, modal_ready=True),
                           Step("evalset", "eval set", "review"), STYLE_DONE).blocked_by == ["a frozen eval set"]
     assert baselines_step(snap(config, tmp_path, modal_ready=False), EVALSET_DONE, STYLE_DONE).blocked_by == ["Modal (connect it)"]
@@ -343,7 +343,7 @@ def test_adapter_smoke_steps(tmp_path):
 
 
 def test_finetuned_steps(tmp_path):
-    config = make_config(tmp_path)
+    config = replace(make_config(tmp_path), evaluate=replace(make_config(tmp_path).evaluate, judge_mode="claude"))
     adapter = AdapterInfo("run-1", tmp_path, "c" * 64)
     needs = finetuned_step(snap(config, tmp_path, adapter=None, modal_ready=False),
                            Step("evalset", "eval set", "blocked")).blocked_by
@@ -356,6 +356,45 @@ def test_finetuned_steps(tmp_path):
     done = finetuned_step(snap(config, tmp_path, adapter=adapter, modal_ready=True, run_plan=fake_run(),
                                leaderboard_line="finetuned 1043 · base 1000"), EVALSET_DONE)
     assert (done.state, done.summary) == ("done", "finetuned 1043 · base 1000")
+
+
+def test_human_arena_steps(tmp_path):
+    from personalised_agents.evaluate.human import ArenaTally, HumanArenaMatchup
+
+    config = make_config(tmp_path)  # default judge_mode == "human"
+    adapter = AdapterInfo("run-1", tmp_path, "c" * 64)
+    # Answer generation without Claude judge needs no Anthropic key.
+    gen_only = finetuned_step(
+        snap(config, tmp_path, keys=(), adapter=adapter, modal_ready=True,
+             run_plan=fake_run(plan={"finetuned": [1]})),
+        EVALSET_DONE,
+    )
+    assert (gen_only.state, gen_only.actions, gen_only.summary) == ("ready", ["evaluate-run"], "1 answer to go")
+
+    pending_arena = HumanArenaMatchup("finetuned", "gpt", decided=5, total=20,
+                                      overall=ArenaTally(4, 1, 0), by_family={})
+    review = finetuned_step(
+        snap(config, tmp_path, adapter=adapter, modal_ready=True,
+             run_plan=fake_run(), human_arena=[pending_arena]),
+        EVALSET_DONE,
+    )
+    assert (review.state, review.tab) == ("review", "arena")
+    assert "5/20 blind votes" in review.summary
+
+    finished_arena = HumanArenaMatchup("finetuned", "gpt", decided=20, total=20,
+                                       overall=ArenaTally(17, 2, 1), by_family={})
+    done = finetuned_step(
+        snap(config, tmp_path, adapter=adapter, modal_ready=True,
+             run_plan=fake_run(), human_arena=[finished_arena]),
+        EVALSET_DONE,
+    )
+    assert (done.state, done.tab, done.summary) == ("done", "arena", "90% vs gpt (17W-2T-1L blind)")
+
+    base_done = baselines_step(
+        snap(config, tmp_path, modal_ready=True, run_plan=fake_run(), human_arena=[]),
+        EVALSET_DONE, STYLE_DONE,
+    )
+    assert (base_done.state, base_done.tab) == ("done", "arena")
 
 
 def test_a_rebuilt_draft_after_a_holdout_change_offers_a_refreeze(tmp_path):

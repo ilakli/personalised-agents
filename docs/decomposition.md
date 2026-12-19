@@ -20,13 +20,17 @@ second one.
 | Package | Owns |
 |---|---|
 | `extract/` | browser databases → records → sessions → `data/history.jsonl` (chromium, firefox, safari, takeout, discovery, dbcopy, timestamps, sessions, records, pipeline, cli) |
-| `enrich/` | privacy filter (`filtering`), domain gate (`gate`), `content` (read one page: structured data, text, the check against the browser's title), `fetch`, `summarise`, `scoring`, `clusters`, `profile`, `trends`, `trails`; the intent layer (`intent`, `intent_prompts`, `intent_validate`, `intent_run`); `cli` |
+| `capture/` | local-only 127.0.0.1 receiver, IndexedDB-backed extension ingest, `data/captures/` store, optional macOS LaunchAgent (`store`, `server`, `launchd`, `cli`) |
+| `importers/` | built-in data connectors → `data/captures/`: `folder` (`.md`/`.txt`/`.docx`/`.html`/optional `.pdf`), `ai_chats` (ChatGPT & Claude exports), `goodreads` (CSV), `github` (official REST API via `GITHUB_TOKEN`/`gh`), `registry` (shared connector catalog), `cli` |
+| `mcp/` | zero-dependency local-only stdio MCP server (`server`, `memory`, `cli`) exposing `pa_status`, `pa_capture_status`, `pa_corpus_summary`, `pa_list_connectors`, `pa_ingest_documents`, `pa_search_memory`, and `pa_read_memory` |
+| `serve/` | private scale-to-zero Modal OpenAI-compatible vLLM endpoint for your trained LoRA (`modal_serve`, `modal_backend`, `config_gen`, `cli`) with client snippets for Goose, Jan, and OpenClaw |
+| `enrich/` | privacy filter (`filtering`), domain gate (`gate`), `search` (search-query parsing), `content` (read one page: structured data, text, the check against the browser's title), `fetch` (prefers `data/captures/` before HTTP), `browser_fetch` (optional Playwright fallback), `summarise`, `scoring`, `clusters`, `profile`, `trends`, `trails`; the intent layer (`intent`, `intent_prompts`, `intent_validate`, `intent_run`); `cli` |
 | `curate/` | `store.py`: review decisions (append-only, effective = last per item); `cli.py` launches the web app |
 | `synthesize/` | `inputs` (corpus bundle, held-out split), `prompts`, `candidates`, `validate`, `generic`, `cli` |
 | `taste/` | `measure` (which side a text is on), `pool` (axes, pairs, files), `prompts`, `narrowing` (when an axis settles), `profile` (draft, review, preferences), `cli` |
 | `export/` | `exporter` (decisions → dataset + preferences), `cli` (`select_from_files`) |
 | `train/` | `dataset` (row checks, split, estimate), `runs` (`models.json`, run identity, `TrainLock`), `flow` (phase machine), `cli` |
-| `evaluate/` | `store`, `sources`, `evalset`, `batches`, `arms`, `style`, `vllm_side`, `modal_app`, `backends`, `runner`, `judge`, `report`, `costs`, `planning`, `cli` |
+| `evaluate/` | `store`, `sources`, `evalset`, `batches`, `arms`, `style`, `vllm_side`, `modal_app`, `backends`, `runner`, `human` (default blind human Arena scoring), `judge` (optional `--claude-judge`), `report`, `costs`, `planning`, `cli` |
 | `pipeline/` | `snapshot` (facts read from `data/`), `steps` (state rules), `actions` (the command allowlist), `status` (phases, Next, JSON/text), `cli` |
 
 **Web app — `web/` (TypeScript)**
@@ -38,9 +42,25 @@ second one.
 | `server/queue.ts`, `server/store.ts` | review queues and decisions |
 | `server/pipeline.ts` | runs `status --json` (command runner injectable) |
 | `server/taste.ts` (`web/server/taste.ts`) | the twin of `taste/narrowing.py`, locked by `tests/fixtures/taste_vectors.json` |
+| `server/arena.ts` (`web/server/arena.ts`) | blind 20-question human A/B queue & reveal scorecard (mirrors `evaluate/human.py`) |
 | `server/keys.ts` | which API keys are set — never their values |
 | `server/index.ts` | entry point (127.0.0.1) |
-| `src/App.tsx` | tabs; `src/<Name>Mode.tsx` one per tab; `src/useReview.ts` review state; `src/api.ts` fetch with the token; `src/keys.ts` keyboard guard; `src/TasteMode.tsx` and `src/StyleMode.tsx` are the taste and style tabs |
+| `src/App.tsx` | tabs; `src/<Name>Mode.tsx` one per tab; `src/useReview.ts` review state; `src/api.ts` fetch with the token; `src/keys.ts` keyboard guard; `src/TasteMode.tsx`, `src/StyleMode.tsx`, and `src/ArenaMode.tsx` are the taste, style, and blind arena tabs |
+
+**Browser extension — `extension/` (Manifest V3, zero-build JS)**
+
+| File | Owns |
+|---|---|
+| `manifest.json` | MV3 permissions (`storage`, `tabs`, `alarms`, `http://127.0.0.1/*` only) |
+| `blocklist.js` | mirrors `enrich/filtering.py` + skips localhost and user-excluded domains |
+| `extractor.js` | live-DOM readable text + JSON-LD/OpenGraph metadata extraction |
+| `content.js` | visible dwell timer (default 15s) and SPA navigation tracking |
+| `db.js`, `background.js` | durable IndexedDB queue and local `127.0.0.1` batch flusher |
+| `popup.html`, `popup.js`, `popup.css` | status, pause, per-site exclude, manual capture, flush, `.jsonl` export |
+
+**Agent skill — `skills/personalised-agents/SKILL.md`**
+
+Portable instructions so any MCP/CLI coding agent (Antigravity, Claude Code, Cursor, Codex) can check status, bridge external user connectors into `pa_ingest_documents`, and respect privacy and cost gates.
 
 ## Import direction
 
