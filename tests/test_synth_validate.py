@@ -175,35 +175,35 @@ def test_honesty_must_decline_and_may_be_short():
 
 
 def test_restraint_flags_personal_details():
-    terms = ("docs.example.com", "Hampstead")
-    assert flags("restraint", LONG + " Handy for your Hampstead flat.", user="How do I bleed a radiator?",
+    terms = ("docs.example.com", "Westbrook")
+    assert flags("restraint", LONG + " Handy for your Westbrook flat.", user="How do I bleed a radiator?",
                  personal_terms=terms) == ["personal-detail"]
     assert flags("restraint", LONG, user="How do I bleed a radiator?", personal_terms=terms) == []
 
 
 def test_personal_terms_take_domains_and_mid_sentence_names_only():
-    narrative = ("You keep coming back to flats in Hampstead and games on Chess.com. "
-                 "Lately the search has cooled. Across all of it, London stays the base.")
+    narrative = ("You keep coming back to flats in Westbrook and puzzles on Puzzles.example.com. "
+                 "Lately the search has cooled. Across all of it, Riverton stays the base.")
     terms = personal_terms([page()], [narrative])
     assert "docs.example.com" in terms
-    assert {"Hampstead", "chess.com", "London"} <= set(terms)
+    assert {"Westbrook", "puzzles.example.com", "Riverton"} <= set(terms)
     assert "Lately" not in terms and "Across" not in terms and "You" not in terms
 
 
 def test_restraint_answers_may_name_their_own_topic():
-    narrative = "You keep shopping for boots at Boots and designing in Figma near Hampstead Heath."
-    terms = personal_terms([], [narrative], labels=["Men's leather boots shopping", "Figma design work"])
+    narrative = "You keep shopping for boots at Boots and designing in Sketcher near Westbrook Downs."
+    terms = personal_terms([], [narrative], labels=["Leather boots shopping", "Sketcher design work"])
     assert "personal-detail" not in flags("restraint", "Clean the boots with a soft brush, then condition the leather.",
                                           user="How do I care for leather boots?", personal_terms=terms)
-    assert "personal-detail" not in flags("restraint", "In Figma, auto layout lets frames resize with their content.",
+    assert "personal-detail" not in flags("restraint", "In Sketcher, auto layout lets frames resize with their content.",
                                           user="How does auto layout work?", personal_terms=terms)
-    assert "personal-detail" in flags("restraint", "Pick some up at Boots near Hampstead Heath.",
+    assert "personal-detail" in flags("restraint", "Pick some up at Boots near Westbrook Downs.",
                                       user="Where do I buy plasters?", personal_terms=terms)
 
 
 def test_names_are_whole_capitalised_runs_without_calendar_words():
-    terms = personal_terms([], ["You looked at flats in Belsize Park in August, then Notting Hill."])
-    assert {"Belsize Park", "Notting Hill"} <= set(terms)
+    terms = personal_terms([], ["You looked at flats in Cedar Park in August, then Maple Hill."])
+    assert {"Cedar Park", "Maple Hill"} <= set(terms)
     assert not {"Park", "Hill", "August"} & set(terms)
 
 

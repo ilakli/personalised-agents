@@ -81,7 +81,7 @@ The spec lists `session_id` on the record. A record is one URL, and one URL can 
 - [ ] **Step 1: Initialise the project**
 
 ```bash
-cd /Users/iraklipopkhadze/Desktop/personalised-agents
+cd /path/to/personalised-agents
 uv init --package --name personalised-agents --python 3.12 --no-workspace --vcs none
 uv python pin 3.12
 uv add pyyaml
